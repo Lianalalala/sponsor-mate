@@ -58,6 +58,10 @@ export function inspectClubMails(mails: readonly MailRecord[], clubId: string) {
         issues.push({ code: "missing_evidence", recordId: mail.id, message: "成功紀錄缺少 Gmail Message ID，須核對成功證據。" });
         continue;
       }
+      if (mail.gmailMessageId.startsWith("TEST_ONLY-NOT_GMAIL_ID-")) {
+        issues.push({ code: "missing_evidence", recordId: mail.id, message: "成功紀錄使用測試用 Gmail Message ID，須核對成功證據。" });
+        continue;
+      }
       successes.push(mail);
       if (parseInstant(mail.sentAt) === null) {
         issues.push({ code: "invalid_time", recordId: mail.id, message: "成功寄件缺少有效且含時區的寄送時間。" });
