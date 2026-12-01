@@ -133,6 +133,155 @@ describe("成功寄件與初次邀約", () => {
   });
 });
 
+describe("TEST_ONLY 模擬成功證據", () => {
+  const simulated = (id: string, changes: Partial<MailRecord> = {}) =>
+    mail(id, { gmailMessageId: `TEST_ONLY-NOT_GMAIL_ID-${id}`, ...changes });
+
+  for (const gmailMessageId of ["TEST_ONLY-NOT_GMAIL_ID-01", "TEST_ONLY-NOT_GMAIL_ID-"]) {
+    it(`單筆模擬成功須核對，不能當成可以安全初寄：${gmailMessageId}`, () => {
+      const mails = [simulated("only", { gmailMessageId, sentAt: now })];
+      const history = countSuccessfulSends(input(mails));
+      assert.equal(history.successCount, 0);
+      assert.equal(history.followUpCount, 0);
+      assert.equal(history.lastSuccessfulSentAt, null);
+      assert.deepEqual(history.issues.map((issue) => [issue.code, issue.recordId]), [["missing_evidence", "only"]]);
+      assert.equal(daysSinceLastSuccessfulSend({ ...input(mails), now }).daysSince, null);
+      assert.equal(classifyInvitation(input(mails)).classification, "needs_review");
+      const follow = evaluateFollowUp(followUp({ mails }));
+      assert.equal(follow.recommended, false);
+      assert.ok(reasonCodes(follow).includes("data_review"));
+      const daily = quota(mails);
+      assert.equal(daily.sentToday, 0);
+      assert.equal(daily.remaining, 30);
+      assert.equal(daily.unresolvedCount, 0); // 沿用資料核對問題，不另增寄送狀態。
+      assert.equal(daily.requiresReconciliation, true);
+      assert.equal(daily.shouldPause, true);
+      assert.ok(daily.reasons.some((reason) => reason.code === "data_review"));
+    });
+  }
+
+  it("與一般成功資料混合時，只保留合格紀錄的次數與最後時間", () => {
+    // 外觀似 Gmail 的虛構 ID，不代表曾由 Gmail API 回傳；本測試只驗證統計。
+    const first = mail("first", { gmailMessageId: "18f0a123456789ab", sentAt: "2026-11-05T12:00:00+08:00" });
+    const follow = mail("follow", { gmailMessageId: "18f0b123456789ab", kind: "催信" });
+    const fake = simulated("newer", { kind: "其他外寄", sentAt: now });
+    const mails = [fake, follow, first];
+    const history = countSuccessfulSends(input(mails));
+    assert.equal(history.successCount, 2);
+    assert.equal(history.followUpCount, 1);
+    assert.equal(history.lastSuccessfulSentAt, follow.sentAt);
+    assert.equal(daysSinceLastSuccessfulSend({ ...input(mails), now }).daysSince, 3);
+    assert.deepEqual(history.issues.map((issue) => issue.code), ["missing_evidence"]);
+    assert.equal(classifyInvitation(input(mails)).classification, "needs_review");
+    assert.equal(evaluateFollowUp(followUp({ mails })).recommended, false);
+    assert.equal(quota(mails).sentToday, 0);
+    assert.equal(quota(mails).requiresReconciliation, true);
+    assert.equal(quota(mails).shouldPause, true);
+  });
+
+  it("模擬成功催信不計次，也不更新上次成功時間，但仍須核對", () => {
+    const first = mail("first");
+    const mails = [first, simulated("follow", { kind: "催信", sentAt: now })];
+    const history = countSuccessfulSends(input(mails));
+    assert.equal(history.successCount, 1);
+    assert.equal(history.followUpCount, 0);
+    assert.equal(history.lastSuccessfulSentAt, first.sentAt);
+    assert.equal(daysSinceLastSuccessfulSend({ ...input(mails), now }).daysSince, 3);
+    assert.equal(classifyInvitation(input(mails)).classification, "needs_review");
+    const follow = evaluateFollowUp(followUp({ mails }));
+    assert.equal(follow.recommended, false);
+    assert.ok(reasonCodes(follow).includes("data_review"));
+    assert.equal(quota(mails).requiresReconciliation, true);
+    assert.equal(quota(mails).shouldPause, true);
+  });
+
+  it("29 筆合格成功加 1 筆模擬成功，帳面剩 1 仍須暫停", () => {
+    const mails = [...todayMails(29), simulated("fake-today", { sentAt: now })];
+    assert.equal(countSuccessfulSends(input(mails)).successCount, 29);
+    assert.equal(classifyInvitation(input(mails)).classification, "needs_review");
+    const daily = quota(mails);
+    assert.equal(daily.sentToday, 29);
+    assert.equal(daily.remaining, 1);
+    assert.equal(daily.requiresReconciliation, true);
+    assert.equal(daily.shouldPause, true);
+    assert.deepEqual(daily.reasons.map((reason) => reason.code), ["data_review"]);
+  });
+
+  it("模擬成功跨台灣午夜後仍須核對，不因每日計數歸零而解除暫停", () => {
+    const mails = [simulated("before-midnight", { sentAt: "2026-11-12T23:59:00+08:00" })];
+    for (const [currentTime, date] of [
+      ["2026-11-12T23:59:59+08:00", "2026-11-12"],
+      ["2026-11-13T00:00:01+08:00", "2026-11-13"],
+    ]) {
+      const daily = quota(mails, currentTime);
+      assert.equal(daily.date, date);
+      assert.equal(daily.sentToday, 0);
+      assert.equal(daily.requiresReconciliation, true);
+      assert.equal(daily.shouldPause, true);
+      assert.ok(daily.issues.some((issue) => issue.code === "missing_evidence"));
+      assert.equal(classifyInvitation(input(mails)).classification, "needs_review");
+      assert.equal(evaluateFollowUp(followUp({ mails, now: currentTime })).recommended, false);
+    }
+  });
+
+  it("同社團不同活動的統計與核對問題分開，社團每日額度仍暫停", () => {
+    const other: Correspondence = { ...correspondence, id: "relation-B", eventId: "event-B" };
+    const mails = [mail("own", { sentAt: now }),
+      simulated("other", { correspondenceId: other.id, eventId: other.eventId, sentAt: now })];
+    const current = input(mails, { correspondences: [correspondence, other] });
+    const otherActivity = { ...current, scope: { ...scope, eventId: other.eventId } };
+    assert.equal(countSuccessfulSends(current).successCount, 1);
+    assert.deepEqual(countSuccessfulSends(current).issues, []);
+    assert.equal(countSuccessfulSends(otherActivity).successCount, 0);
+    assert.equal(countSuccessfulSends(otherActivity).lastSuccessfulSentAt, null);
+    assert.ok(countSuccessfulSends(otherActivity).issues.some((issue) => issue.code === "missing_evidence"));
+    assert.equal(classifyInvitation(otherActivity).classification, "needs_review");
+    const daily = quota(mails);
+    assert.equal(daily.sentToday, 1);
+    assert.equal(daily.requiresReconciliation, true);
+    assert.equal(daily.shouldPause, true);
+  });
+
+  it("其他社團的同識別碼模擬成功不污染本社團統計或暫停狀態", () => {
+    const foreign: Correspondence = { ...correspondence, clubId: "club-B" };
+    const mails = [mail("same-id", { sentAt: now }), simulated("same-id", { clubId: foreign.clubId, sentAt: now })];
+    const current = input(mails, { correspondences: [correspondence, foreign] });
+    const otherClub = { ...current, scope: { ...scope, clubId: foreign.clubId } };
+    assert.equal(countSuccessfulSends(current).successCount, 1);
+    assert.deepEqual(countSuccessfulSends(current).issues, []);
+    assert.equal(quota(mails).sentToday, 1);
+    assert.equal(quota(mails).requiresReconciliation, false);
+    assert.equal(quota(mails).shouldPause, false);
+    assert.equal(countSuccessfulSends(otherClub).successCount, 0);
+    assert.equal(classifyInvitation(otherClub).classification, "needs_review");
+    assert.equal(quota(mails, now, foreign.clubId).requiresReconciliation, true);
+    assert.equal(quota(mails, now, foreign.clubId).shouldPause, true);
+  });
+
+  it("模擬成功的相同證據去重後仍保留 missing_evidence，不當成沒有寄件", () => {
+    const fake = simulated("duplicate");
+    for (const mails of [[fake, { ...fake }], [fake, { ...fake, id: "duplicate-row" }]]) {
+      const history = countSuccessfulSends(input(mails));
+      assert.equal(history.successCount, 0);
+      assert.deepEqual(history.issues.map((issue) => issue.code), ["missing_evidence"]);
+      assert.equal(classifyInvitation(input(mails)).classification, "needs_review");
+      assert.equal(quota(mails).requiresReconciliation, true);
+      assert.equal(quota(mails).shouldPause, true);
+    }
+  });
+
+  it("一般成功與模擬成功共用信件 ID 時，仍保留既有矛盾證據處理", () => {
+    const mails = [mail("conflict"), simulated("conflict")];
+    const history = countSuccessfulSends(input(mails));
+    assert.equal(history.successCount, 0);
+    assert.ok(history.issues.some((issue) => issue.code === "conflicting_record"));
+    assert.equal(classifyInvitation(input(mails)).classification, "needs_review");
+    assert.equal(evaluateFollowUp(followUp({ mails })).recommended, false);
+    assert.equal(quota(mails).requiresReconciliation, true);
+    assert.equal(quota(mails).shouldPause, true);
+  });
+});
+
 describe("時間去重（timestamp-dedup）", () => {
   const utc = mail("utc", { sentAt: "2026-11-10T04:00:00Z" });
   const taipei = { ...utc, id: "taipei", sentAt: "2026-11-10T12:00:00+08:00" };
