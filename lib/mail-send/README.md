@@ -84,3 +84,52 @@ npx.cmd --no-install eslint lib/mail-send/guards.ts lib/mail-send/__tests__/guar
 正式寄送入口接上後，還須驗收：後端實際載入最新可信資料、沒有繞過檢查的寄送路徑、
 E01／E02 阻擋時模擬寄件器零呼叫，以及檢查到寄送之間資料更新的競爭處理。
 單元測試通過不代表 E01／E02 的伺服器整合或 E2E 已驗收。
+
+## 首次邀約的離線流程整合
+
+`__tests__/helpers/offline-flow.ts` 是測試專用流程驅動器，
+`__tests__/offline-flow.test.ts` 用虛構資料將現有核心串成一條首次邀約案例：
+
+1. `drafts.generateDraft` 生成純文字，再以模擬可信資料組成完整 `ReviewDraft`。
+2. 分別呼叫 `mail-review.submitForReview`、`approveReview`；人工核准是獨立的模擬操作，
+   不能因準備模擬寄送而自動核准。修改後重用 `reconcileReview`，將失效結果存回模擬儲存。
+3. 準備模擬寄送時，重新載入模擬操作者、目前草稿、審核、廠商、基準、證據及社團完整歷史。
+   操作只採請求的 `draftId`，不把前端附帶的 actor、核准紀錄、權限或通過旗標當來源。
+4. `checkPreSend` 必須為 pass、`evaluateSendGuards` 必須通過，且
+   `evaluateDailyQuota.shouldPause` 必須為 false，才取得模擬作業資格。
+5. 只將本次重新核對、凍結的核准快照交給 spy 模擬寄送器，再記錄明確標示為模擬的結果。
+
+### 模擬結果與重複請求
+
+- 模擬寄送器只在測試中定義，不發 HTTP；結果只有 `simulated_success`、
+  `simulated_failure`、`unknown`。拋錯或回傳未知格式時，保留 unknown，不重試。
+- 結果只保存在測試記憶體，標示 `scope: offline_simulation_only`，不寫入④、
+  不產生 Gmail Message ID，也不加入規則引擎的正式成功歷史。模擬成功不等於 Gmail 成功。
+- 測試 Map 先依社團、草稿及版本保留作業；已有作業便不再呼叫模擬寄送器。
+  結果記錄失敗時保留 pending，回傳 `recorded: false`，不能當成結果已保存。
+- 重新建立驅動器但仍共用同一個 Map 的案例，只驗證不忽略既有模擬作業。
+  **這不驗收跨程序、資料庫持久化或當機恢復，也不定義正式失敗重送政策。**
+- 結果紀錄只含作業識別、版本綁定、固定 outcome 與時間，不含完整信件、收件人或原始例外。
+
+### 驗證邊界
+
+沒有新增正式寄送器、公開 API、Server Action、Client Component、正式匯出或環境變數放行開關；
+`app/` 與正式 adapter 不得匯入這個測試驅動器。現有核心沒有被重寫，
+這組零呼叫測試證明的是此離線組合，不代表尚未接線的正式 API 已安全拒絕寄送。
+
+模擬 `getActor`／loader 只能驗證資料流沒有採用前端自報欄位，不能認證真實 Session、
+角色、社團或資料來源。正式 DAL 還須取得最新可信資料、保存審核失效與歷史，
+並處理資料檢查後至寄送之間的版本競爭、額度原子保留、重入及持久化結果核對。
+Gmail 真實成功證據、Sheets 寫回、附件實際內容／權限、E03 例外及④狀態轉換仍待正式整合。
+
+這組測試涵蓋未核准、修改後失效、停止聯絡、必填資料／附件／連結證據不合格、
+合格封包恰好一次模擬、未知結果不重試、前端自報資料、資料讀取失敗、每日額度與結果記錄失敗。
+
+```powershell
+node --test lib/mail-send/__tests__/offline-flow.test.ts
+npm.cmd test
+npx.cmd --no-install tsc --noEmit --incremental false
+npx.cmd --no-install eslint lib/mail-send/__tests__/helpers/offline-flow.ts lib/mail-send/__tests__/offline-flow.test.ts
+```
+
+全程使用虛構身分與固定時間，不讀取環境檔、不呼叫 AI、Google、Gmail 或 Neon。
