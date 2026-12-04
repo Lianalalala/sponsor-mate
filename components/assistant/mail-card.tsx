@@ -1,0 +1,149 @@
+"use client";
+
+import { useId, useState } from "react";
+
+// 共用的信件卡片：組員送審、公關長核准都用這個。
+//
+// 重要：這張卡片只負責「畫面」。按下送審／寄出只會呼叫 onSubmit，
+// 卡片本身不呼叫 Gmail、Neon 或 AI。寄出一律要人按這顆按鈕（AGENTS.md 核心原則），
+// 小幫手不能自己寄。
+
+export interface MailCardCheck {
+  label: string;
+  passed: boolean;
+  note?: string;
+}
+
+/** draft：還沒送出；submitted：已送公關長審核；sent：已寄出 */
+export type MailCardStatus = "draft" | "submitted" | "sent";
+
+export interface MailCardProps {
+  to: string;
+  subject: string;
+  attachments: string[];
+  body: string;
+  checks: MailCardCheck[];
+  /** true：顯示「核准並寄出」；false：顯示「送公關長審核」 */
+  canSend: boolean;
+  status: MailCardStatus;
+  /** 送審或寄出；body 是修改後的內文 */
+  onSubmit: (body: string) => void;
+  /** 目前是示意版（沒有真的寄出），在完成訊息上註明 */
+  demo?: boolean;
+}
+
+export default function MailCard({ to, subject, attachments, body, checks, canSend, status, onSubmit, demo = false }: MailCardProps) {
+  const [currentBody, setCurrentBody] = useState(body);
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const bodyId = useId();
+
+  const passedCount = checks.filter((c) => c.passed).length;
+  const allPassed = passedCount === checks.length;
+  const edited = currentBody !== body;
+  const locked = status !== "draft";
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-xl border border-[#C9CED6] bg-[#FBFBFC] p-4">
+      <dl className="grid grid-cols-[56px_minmax(0,1fr)] gap-y-1.5 text-[13px]">
+        <dt className="text-[#5B6470]">收件人</dt>
+        <dd className="break-words">{to}</dd>
+        <dt className="text-[#5B6470]">主旨</dt>
+        <dd className="break-words">{subject}</dd>
+        <dt className="text-[#5B6470]">附件</dt>
+        <dd className="break-words">{attachments.length ? attachments.join("、") : "（沒有附件）"}</dd>
+      </dl>
+
+      <div className="border-t border-[#E3E6EA] pt-2.5">
+        {editing ? (
+          <>
+            <label htmlFor={bodyId} className="sr-only">信件內文</label>
+            <textarea
+              id={bodyId}
+              value={currentBody}
+              onChange={(e) => setCurrentBody(e.target.value)}
+              rows={9}
+              className="w-full resize-y rounded-lg border border-[#C9CED6] p-2.5 text-[13px] leading-relaxed"
+            />
+          </>
+        ) : (
+          <p className="text-[13px] leading-relaxed whitespace-pre-line text-[#3F4752]">{currentBody}</p>
+        )}
+      </div>
+
+      <div className={`text-xs ${allPassed ? "text-[#1E6B3A]" : "text-[#B4361F]"}`}>
+        <p className="flex items-center gap-1.5 font-medium">
+          {allPassed ? (
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          )}
+          寄前檢核 {passedCount}/{checks.length} 通過（{checks.map((c) => c.label).join("、")}）
+        </p>
+        {checks.filter((c) => !c.passed).map((c) => (
+          <p key={c.label} className="mt-1 pl-5">{c.label}：{c.note ?? "沒有通過"}</p>
+        ))}
+        {edited && !locked && (
+          <p className="mt-1 pl-5 text-[#8A5A00]">內文改過了；接上真的功能後，送出前會重新檢核。</p>
+        )}
+      </div>
+
+      {status === "submitted" && (
+        <p role="status" className="rounded-lg bg-[#EEF2FC] px-3 py-2 text-[13px] text-[#24439E]">
+          已送公關長審核{demo && "（示意：只改了畫面，沒有真的送出）"}
+        </p>
+      )}
+      {status === "sent" && (
+        <p role="status" className="rounded-lg bg-[#E7F5EC] px-3 py-2 text-[13px] text-[#1E6B3A]">
+          已寄出{demo && "（示意：沒有呼叫 Gmail，沒有真的寄出）"}
+        </p>
+      )}
+
+      {!locked && confirming && (
+        <div className="flex flex-col gap-2 rounded-lg border border-[#E3B341] bg-[#FFF8E6] p-3 text-[13px]">
+          <p>確定要寄給 {to} 嗎？寄出後無法收回。</p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => { setConfirming(false); onSubmit(currentBody); }}
+              className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99]"
+            >
+              確定寄出
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(false)}
+              className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!locked && !confirming && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setEditing((v) => !v)}
+            className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium hover:border-[#2952CC]"
+          >
+            {editing ? "完成修改" : "修改"}
+          </button>
+          <button
+            type="button"
+            disabled={editing || !allPassed}
+            onClick={() => (canSend ? setConfirming(true) : onSubmit(currentBody))}
+            className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99] disabled:cursor-not-allowed disabled:bg-[#AEB9DA]"
+          >
+            {canSend ? "核准並寄出" : "送公關長審核"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

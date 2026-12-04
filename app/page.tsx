@@ -19,6 +19,17 @@ async function Entries() {
 
   return (
     <ul className="mt-6 space-y-3">
+      <li>
+        <Link
+          href="/work"
+          className="block rounded border border-[#B9D3DA] bg-white px-4 py-3 hover:border-[#0F5C73]"
+        >
+          <span className="font-medium">我的工作</span>
+          <span className="mt-1 block text-sm text-[#46636D]">
+            今天的待辦、負責的廠商，和幫你準備信件的公關小幫手
+          </span>
+        </Link>
+      </li>
       {importAccessFor(user).allowed && (
         <li>
           <Link
