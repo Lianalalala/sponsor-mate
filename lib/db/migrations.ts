@@ -197,5 +197,38 @@ $$`.execute(db);
       await sql`drop function spreadsheet_provisioning_guard_update()`.execute(db);
       await sql`drop function spreadsheet_provisioning_reject_direct_delete()`.execute(db);
     },
+  },  // 修正 002 的兩個漏洞（12/4 db:check 發現）：
+  // 1. 核對紀錄缺說明或處理人時，check 遇到 null 會放行，改成缺了就拒絕
+  // 2. 直接新增一筆「已完成」的作業，可以沒有試算表、也不檢查社團綁定
+  "2026-12-04-003-spreadsheet-provisioning-fix": {
+    async up(db: Kysely<unknown>) {
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_resolution_complete`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_resolution_complete check ((resolution is null and resolution_evidence is null and resolution_note is null and resolved_by is null and resolved_at is null) or coalesce(resolution is not null and resolution_evidence is not null and btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null, false))`.execute(db);
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_completed_has_sheet`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_completed_has_sheet check ((status = 'completed') = (completed_at is not null) and (status <> 'completed' or coalesce(stage = 'save', false)))`.execute(db);
+      // 新增時也檢查：已完成的作業，社團必須已綁定同一份
+      await sql`
+create function spreadsheet_provisioning_guard_insert() returns trigger language plpgsql as $$
+begin
+  if new.status = 'completed' and not exists (
+    select 1 from club where id = new.club_id and spreadsheet_id = new.spreadsheet_id
+  ) then
+    raise exception 'club binding does not match'
+      using errcode = 'check_violation', constraint = 'spreadsheet_provisioning_binding_matches';
+  end if;
+  return new;
+end
+$$`.execute(db);
+      await sql`create trigger spreadsheet_provisioning_guard_insert before insert on spreadsheet_provisioning for each row execute function spreadsheet_provisioning_guard_insert()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await sql`drop trigger spreadsheet_provisioning_guard_insert on spreadsheet_provisioning`.execute(db);
+      await sql`drop function spreadsheet_provisioning_guard_insert()`.execute(db);
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_completed_has_sheet`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_completed_has_sheet check ((status = 'completed') = (completed_at is not null) and (status <> 'completed' or stage = 'save'))`.execute(db);
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_resolution_complete`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_resolution_complete check ((resolution is null and resolution_evidence is null and resolution_note is null and resolved_by is null and resolved_at is null) or (resolution is not null and resolution_evidence is not null and btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null))`.execute(db);
+    },
   },
 };

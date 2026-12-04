@@ -104,9 +104,17 @@ describe("建表作業：資料表", () => {
     assert.doesNotMatch(create, /"\w*(token|response|secret)\w*" /);
   });
 
-  it("還原時表和 function 都刪掉", async () => {
-    const created = (await migrationSql(migration)).flatMap((s) => s.match(/^create function (\w+)/)?.[1] ?? []);
-    const dropped = (await migrationSql(migration, "down")).flatMap((s) => s.match(/^drop function (\w+)/)?.[1] ?? []);
-    assert.deepEqual(dropped.sort(), created.sort());
+  for (const name of ["2026-12-04-002-spreadsheet-provisioning", "2026-12-04-003-spreadsheet-provisioning-fix"]) {
+    it(`還原時建立的 function 都刪掉：${name}`, async () => {
+      const created = (await migrationSql(migrations[name])).flatMap((s) => s.match(/^create function (\w+)/)?.[1] ?? []);
+      const dropped = (await migrationSql(migrations[name], "down")).flatMap((s) => s.match(/^drop function (\w+)/)?.[1] ?? []);
+      assert.deepEqual(dropped.sort(), created.sort());
+    });
+  }
+
+  it("核對紀錄或完成狀態缺欄位時，不會因為 null 被放行（003 修正）", async () => {
+    const sql = (await migrationSql(migrations["2026-12-04-003-spreadsheet-provisioning-fix"])).join("\n");
+    assert.match(sql, /or coalesce\(resolution is not null .*, false\)\)/);
+    assert.match(sql, /coalesce\(stage = 'save', false\)/);
   });
 });

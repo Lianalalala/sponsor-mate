@@ -85,7 +85,9 @@ async function insertOp(t: Trx, clubId: string, values: OpValues = {}) {
   return row.id;
 }
 
-const elevenMinutesAgo = () => new Date(Date.now() - 11 * 60 * 1000);
+// 用資料庫的時間算：db:check 整段在一個長交易裡，資料庫的 now() 是交易開始的時間，
+// 用電腦現在的時間減 11 分鐘，可能還比交易開始時間晚
+const elevenMinutesAgo = () => sql<Date>`now() - interval '11 minutes'`;
 const resolveBase = (clubId: string, operationId: string) => ({ clubId, operationId, resolvedBy: "check-dev", note: "db:check 核對" });
 
 /** 假的 Google：記錄有沒有被呼叫 */
@@ -436,6 +438,32 @@ export const PROVISIONING_CASES: Case[] = [
     expect: check("spreadsheet_provisioning_resolution_complete"),
     run: (t, c) =>
       insertOp(t, c, { status: "released", resolution: "released", resolution_evidence: "not_found_after_wait", resolved_by: "x", resolved_at: new Date() }),
+  },
+  {
+    name: "規則｜拒絕：核對紀錄缺處理人",
+    expect: check("spreadsheet_provisioning_resolution_complete"),
+    run: (t, c) =>
+      insertOp(t, c, { status: "released", resolution: "released", resolution_evidence: "not_found_after_wait", resolution_note: "x", resolved_at: new Date() }),
+  },
+  {
+    // 社團已綁定同一份，所以新增時的綁定檢查會通過，只剩「要建好、初始化完成」這條會擋
+    name: "規則｜拒絕：直接新增「已完成」，但試算表只建到一半",
+    expect: check("spreadsheet_provisioning_completed_has_sheet"),
+    run: async (t, c) => {
+      const id = sheetId();
+      await t.updateTable("club").set({ spreadsheet_id: id }).where("id", "=", c).execute();
+      await insertOp(t, c, { status: "completed", completed_at: new Date(), spreadsheet_id: id, stage: "initialize" });
+    },
+  },
+  {
+    name: "規則｜拒絕：直接新增「已完成」卻沒有試算表",
+    expect: check("spreadsheet_provisioning_binding_matches"),
+    run: (t, c) => insertOp(t, c, { status: "completed", completed_at: new Date() }),
+  },
+  {
+    name: "規則｜拒絕：直接新增「已完成」，但社團沒有綁定這一份",
+    expect: check("spreadsheet_provisioning_binding_matches"),
+    run: (t, c) => insertOp(t, c, { status: "completed", completed_at: new Date(), spreadsheet_id: sheetId(), stage: "save" }),
   },
   {
     name: "規則｜拒絕：標成完成，但社團沒有綁定這一份",
