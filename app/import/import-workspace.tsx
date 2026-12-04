@@ -2,9 +2,9 @@
 
 // /import 的畫面：放進檔案 → 確認欄位 → 一次處理完（D-025）。
 // 規則都在 lib/washing/（純程式、有測試）：write-plan.ts 算出能不能確認、要寫進①②③⑤什麼；
-// 這裡只負責顯示與操作。這一頁還不會寫進任何試算表，寫入按鈕先停用。
+// 這裡只負責顯示與操作。①②③的既有資料由伺服器讀社團試算表後傳進來；寫入按鈕先停用。
 
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { CONTACT_METHODS, type ContactMethod } from "@/lib/washing/contact";
 import { MERGE_DECISIONS, type DuplicateAnalysis, type MergeDecision } from "@/lib/washing/duplicates";
@@ -23,6 +23,7 @@ import {
   EMPTY_CHOICES,
   EVENT_COLUMNS,
   eventLabelsOf,
+  HISTORY_EVENT_STATUS,
   NEW_VENDOR,
   RECORD_COLUMNS,
   reviewImport,
@@ -31,6 +32,8 @@ import {
   type BlockerKind,
   type EventChoice,
   type ExistingEvent,
+  type ExistingRecord,
+  type ExistingVendor,
   type ImportChoices,
   type ImportContext,
   type ImportReview,
@@ -50,8 +53,17 @@ import {
 
 const STEPS = ["放進舊資料", "確認欄位", "一次處理完"];
 
-// ②現行活動、①既有廠商、③既有往來紀錄：連接社團試算表（Sheets 讀寫）前先是空的（D-025）
-const CURRENT_EVENTS: ExistingEvent[] = [];
+/** 伺服器讀社團試算表得到的①廠商、②活動、③往來紀錄（D-025） */
+export interface ExistingData {
+  vendors: ExistingVendor[];
+  events: ExistingEvent[];
+  records: ExistingRecord[];
+}
+
+// ②的活動清單（含歷史活動），活動選單和摘要都從這裡拿
+const EventsContext = createContext<ExistingEvent[]>([]);
+/** 選單只列現行活動；歷史活動用「建立為歷史活動」依名稱對應，不重複建立 */
+const currentEvents = (events: ExistingEvent[]) => events.filter((event) => event.status !== HISTORY_EVENT_STATUS);
 
 type ChoicesChange = (change: (current: ImportChoices) => ImportChoices) => void;
 type Area = "ready" | "review" | "blocked";
@@ -93,12 +105,13 @@ const ACTION_LABEL: Record<RowAction, string> = {
 const selectStyle =
   "rounded-md border border-[#7FA6B3] bg-white px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-[#0F5C73]";
 
-export default function ImportWorkspace({ userEmail }: { userEmail: string }) {
+export default function ImportWorkspace({ userEmail, existing }: { userEmail: string; existing: ExistingData }) {
   const upload = useWashingUpload("/api/import");
   const { analysis, fields, setFields, output, setOutput, busy, error, step, reset, analyze, onPickFile, wash, file } =
     upload;
 
   return (
+    <EventsContext.Provider value={existing.events}>
     <div className="mt-2">
       <ol className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
         {STEPS.map((label, index) => (
@@ -149,11 +162,13 @@ export default function ImportWorkspace({ userEmail }: { userEmail: string }) {
           headers={analysis.headers}
           fields={fields}
           userEmail={userEmail}
+          existing={existing}
           onBack={() => setOutput(null)}
           onReset={reset}
         />
       )}
     </div>
+    </EventsContext.Provider>
   );
 }
 
@@ -170,6 +185,7 @@ function ReviewStep({
   headers,
   fields,
   userEmail,
+  existing,
   onBack,
   onReset,
 }: {
@@ -178,6 +194,7 @@ function ReviewStep({
   headers: string[];
   fields: (WashField | "")[];
   userEmail: string;
+  existing: ExistingData;
   onBack: () => void;
   onReset: () => void;
 }) {
@@ -187,12 +204,12 @@ function ReviewStep({
 
   const context: ImportContext = useMemo(
     () => ({
-      vendors: [],
-      events: CURRENT_EVENTS,
-      records: [],
+      vendors: existing.vendors,
+      events: existing.events,
+      records: existing.records,
       batch: { batchId: batch.batchId, sourceName: fileName, createdAt: batch.createdAt, createdBy: userEmail },
     }),
-    [batch, fileName, userEmail],
+    [batch, fileName, userEmail, existing],
   );
   const review = useMemo(() => reviewImport(rows, choices, context), [rows, choices, context]);
   const sections = orderForReview(rows);
@@ -350,10 +367,11 @@ function EventSelect({
   emptyLabel: string;
   onChange: (value: string) => void;
 }) {
+  const events = currentEvents(useContext(EventsContext));
   return (
     <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className={selectStyle}>
       <option value="">{emptyLabel}</option>
-      {CURRENT_EVENTS.map((event) => (
+      {events.map((event) => (
         <option key={event.id} value={event.id}>
           {event.name}（{event.id}）
         </option>
@@ -365,6 +383,7 @@ function EventSelect({
 
 function EventMapping({ rows, choices, onChoices }: { rows: WashedRow[]; choices: ImportChoices; onChoices: ChoicesChange }) {
   const labels = eventLabelsOf(rows);
+  const hasCurrent = currentEvents(useContext(EventsContext)).length > 0;
   if (labels.length === 0) return null;
 
   function setLabel(label: string, choice: EventChoice | undefined) {
@@ -383,7 +402,7 @@ function EventMapping({ rows, choices, onChoices }: { rows: WashedRow[]; choices
       </h3>
       <p className="mt-1 text-[15px] text-[#46636D]">
         每個舊活動名稱選一次，就會套用到同名的每一筆；個別的列點開後還可以另外改。
-        {CURRENT_EVENTS.length === 0 && "②的現行活動要等連接社團試算表後才會出現，目前只能選「建立為歷史活動」。"}
+        {!hasCurrent && "社團資料庫的②活動目前沒有現行活動，只能選「建立為歷史活動」。"}
       </p>
       <ul className="mt-3 divide-y divide-[#E3EDF0]">
         {labels.map(({ label, count }) => {
@@ -725,12 +744,12 @@ function comparisons(
   return [name, ...spanned, ...others].filter((item) => item.rawShared || item.rawRowSpan || keep(item));
 }
 
-function eventSummary(row: WashedRow, result: RowReview): string {
+function eventSummary(row: WashedRow, result: RowReview, events: ExistingEvent[]): string {
   const label = row.eventLabel.trim() || "（沒有活動）";
   const event = result.event;
   if (!event) return `${label} → 還沒選`;
   if (event.kind === "history") return `${label} → 歷史活動「${event.name}」`;
-  return `${label} → ${CURRENT_EVENTS.find((item) => item.id === event.eventId)?.name ?? event.eventId}`;
+  return `${label} → ${events.find((item) => item.id === event.eventId)?.name ?? event.eventId}`;
 }
 
 function RowItem({
@@ -754,6 +773,7 @@ function RowItem({
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const events = useContext(EventsContext);
   const style = AREA_STYLE[AREA_OF[row.disposition]];
   const title = row.vendorName ?? "（沒有廠商名稱）";
   const unit = result.unitKey?.startsWith("row:") ? review.units.get(result.unitKey) : undefined;
@@ -788,7 +808,7 @@ function RowItem({
             <span className="rounded bg-[#3A2A5E] px-2 py-0.5 text-sm font-semibold text-white">禁止聯絡</span>
           )}
           <span className="text-[15px] text-[#46636D]">
-            {row.contactMethod ?? "聯絡方式待確認"}・{eventSummary(row, result)}・{row.status.label}
+            {row.contactMethod ?? "聯絡方式待確認"}・{eventSummary(row, result, events)}・{row.status.label}
           </span>
           <span className="ml-auto text-sm text-[#5F7C86]">
             第 {row.rowNumber} 列{row.legacyId && `・舊序 ${row.legacyId}`}
