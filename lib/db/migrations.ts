@@ -231,4 +231,140 @@ $$`.execute(db);
       await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_resolution_complete check ((resolution is null and resolution_evidence is null and resolution_note is null and resolved_by is null and resolved_at is null) or (resolution is not null and resolution_evidence is not null and btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null))`.execute(db);
     },
   },
+  // 匯入舊資料的批次紀錄（D-025，12/4 定案）：防止同一批寫兩次、同一社團同時寫兩批。
+  // 寫入順序固定 ②活動 → ①新增廠商 → ①更新廠商 → ③往來紀錄 → ⑤留底，step 記最後確認寫好的一步，
+  // 之後做「繼續寫入」時從這裡接。寫到一半或結果不明就標 needs_review，不自動重寫。
+  "2026-12-04-004-import-batch": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable("import_batch")
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("club_id", "uuid", (col) => col.notNull().references("club.id").onDelete("cascade"))
+        // 預覽頁產生的批次編號，例如 IMP-20261204-153000；也寫進①②③的「資料來源」和⑤的「匯入批次」
+        .addColumn("batch_id", "text", (col) => col.notNull())
+        // 寫進哪一份試算表（當時的 club.spreadsheet_id）
+        .addColumn("spreadsheet_id", "text", (col) => col.notNull())
+        // in_progress 寫入中／needs_review 等人核對／completed 完成／released 核對後解除，社團可以再匯入
+        .addColumn("status", "text", (col) => col.notNull().defaultTo("in_progress"))
+        // reserved 還沒寫／events ②／vendors_create ①新增／vendors_update ①更新／records ③／staging ⑤（全部完成）
+        .addColumn("step", "text", (col) => col.notNull().defaultTo("reserved"))
+        .addColumn("row_count", "integer", (col) => col.notNull())
+        .addColumn("review_reason", "text")
+        // 發起的人（Better Auth user id）。不設外鍵：人被移除後紀錄仍要保留
+        .addColumn("requested_by", "text", (col) => col.notNull())
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("completed_at", "timestamptz")
+        // 開發者核對後解除：說明、誰、何時
+        .addColumn("resolution_note", "text")
+        .addColumn("resolved_by", "text")
+        .addColumn("resolved_at", "timestamptz")
+        .addUniqueConstraint("import_batch_club_batch_unique", ["club_id", "batch_id"])
+        .addCheckConstraint("import_batch_batch_id_format", sql`batch_id ~ '^IMP-[0-9]{8}-[0-9]{6}$'`)
+        .addCheckConstraint("import_batch_spreadsheet_id_format", sql`spreadsheet_id ~ '^[A-Za-z0-9_-]+$'`)
+        .addCheckConstraint("import_batch_status_valid", sql`status in ('in_progress', 'needs_review', 'completed', 'released')`)
+        .addCheckConstraint(
+          "import_batch_step_valid",
+          sql`step in ('reserved', 'events', 'vendors_create', 'vendors_update', 'records', 'staging')`,
+        )
+        // 一批最多 500 列（12/4 定案）
+        .addCheckConstraint("import_batch_row_count_range", sql`row_count between 1 and 500`)
+        .addCheckConstraint("import_batch_reason_format", sql`review_reason ~ '^[a-z_]{1,64}$'`)
+        .addCheckConstraint("import_batch_needs_review_has_reason", sql`status <> 'needs_review' or review_reason is not null`)
+        .addCheckConstraint("import_batch_requested_by_present", sql`btrim(requested_by) <> ''`)
+        // 完成＝⑤也寫好了
+        .addCheckConstraint(
+          "import_batch_completed_all_written",
+          sql`(status = 'completed') = (completed_at is not null) and (status <> 'completed' or step = 'staging')`,
+        )
+        // 解除一定要有說明、誰、何時；沒解除就三個都沒有
+        .addCheckConstraint(
+          "import_batch_resolution_complete",
+          sql`(status = 'released') = (resolved_at is not null) and ((resolution_note is null and resolved_by is null and resolved_at is null) or coalesce(btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null, false))`,
+        )
+        .execute();
+
+      // 同一個社團同時只能有一批還沒結束（寫入中或等核對）
+      await sql`create unique index import_batch_one_active on import_batch (club_id) where status in ('in_progress', 'needs_review')`.execute(db);
+
+      // 新增時：一定從「寫入中、還沒寫」開始，而且要寫的是社團目前綁定的那一份試算表
+      await sql`
+create function import_batch_guard_insert() returns trigger language plpgsql as $$
+begin
+  if new.status <> 'in_progress' or new.step <> 'reserved' or new.completed_at is not null
+     or new.review_reason is not null or new.resolved_at is not null then
+    raise exception 'import batch must start in progress'
+      using errcode = 'check_violation', constraint = 'import_batch_insert_state';
+  end if;
+  if not exists (select 1 from club where id = new.club_id and spreadsheet_id = new.spreadsheet_id) then
+    raise exception 'club binding does not match'
+      using errcode = 'check_violation', constraint = 'import_batch_binding_matches';
+  end if;
+  return new;
+end
+$$`.execute(db);
+
+      // 修改前的檢查：
+      // - 完成、解除後整列不能再改；社團、批次、試算表、列數、發起人、建立時間不能改
+      // - 狀態：寫入中 → 等核對／完成／解除；等核對 → 解除
+      // - 步驟只能往前，而且只有寫入中才能前進
+      // - 從「寫入中」直接解除，要建立滿 10 分鐘（避免解除還在寫的批次）
+      await sql`
+create function import_batch_guard_update() returns trigger language plpgsql as $$
+declare
+  steps constant text[] := array['reserved', 'events', 'vendors_create', 'vendors_update', 'records', 'staging'];
+begin
+  if old.status in ('completed', 'released') then
+    raise exception 'finished import batch cannot change'
+      using errcode = 'check_violation', constraint = 'import_batch_finished';
+  end if;
+  if (new.id, new.club_id, new.batch_id, new.spreadsheet_id, new.row_count, new.requested_by, new.created_at)
+     is distinct from (old.id, old.club_id, old.batch_id, old.spreadsheet_id, old.row_count, old.requested_by, old.created_at) then
+    raise exception 'import batch identity cannot change'
+      using errcode = 'check_violation', constraint = 'import_batch_identity_fixed';
+  end if;
+  if new.status <> old.status and not (
+    (old.status = 'in_progress' and new.status in ('needs_review', 'completed', 'released')) or
+    (old.status = 'needs_review' and new.status = 'released')
+  ) then
+    raise exception 'invalid import batch status change'
+      using errcode = 'check_violation', constraint = 'import_batch_status_change';
+  end if;
+  if new.step <> old.step and (
+    old.status <> 'in_progress' or array_position(steps, new.step) < array_position(steps, old.step)
+  ) then
+    raise exception 'import batch step cannot go back'
+      using errcode = 'check_violation', constraint = 'import_batch_step_change';
+  end if;
+  if old.status = 'in_progress' and new.status = 'released' and old.created_at > now() - interval '10 minutes' then
+    raise exception 'too early to release'
+      using errcode = 'check_violation', constraint = 'import_batch_wait';
+  end if;
+  new.updated_at := now();
+  return new;
+end
+$$`.execute(db);
+      // 不能直接刪；刪社團時由外鍵連帶刪除（trigger 深度 2 以上）可以
+      await sql`
+create function import_batch_reject_direct_delete() returns trigger language plpgsql as $$
+begin
+  if pg_trigger_depth() < 2 then
+    raise exception 'import batch rows cannot be deleted directly' using errcode = 'restrict_violation';
+  end if;
+  return old;
+end
+$$`.execute(db);
+      await sql`create trigger import_batch_guard_insert before insert on import_batch for each row execute function import_batch_guard_insert()`.execute(db);
+      await sql`create trigger import_batch_guard before update on import_batch for each row execute function import_batch_guard_update()`.execute(db);
+      await sql`create trigger import_batch_no_delete before delete on import_batch for each row execute function import_batch_reject_direct_delete()`.execute(db);
+      await sql`create trigger import_batch_no_truncate before truncate on import_batch for each statement execute function import_batch_reject_direct_delete()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.dropTable("import_batch").execute();
+      await sql`drop function import_batch_guard_insert()`.execute(db);
+      await sql`drop function import_batch_guard_update()`.execute(db);
+      await sql`drop function import_batch_reject_direct_delete()`.execute(db);
+    },
+  },
 };

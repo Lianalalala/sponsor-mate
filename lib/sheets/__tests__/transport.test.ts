@@ -160,3 +160,44 @@ describe("Sheets HTTP 讀寫底層（完全離線）", () => {
     await sheets.appendRows(range, rows);
   });
 });
+
+describe("Sheets 覆寫指定儲存格（updateRanges，完全離線）", () => {
+  const data = [
+    { range: "'1. 廠商'!H5", values: [['=IMPORTXML("x")']] },
+    { range: "'1. 廠商'!L5:M5", values: [["是", "備註"]] },
+  ];
+
+  it("一次 values:batchUpdate、RAW、不回傳內容；確認更新的格數對得上", async () => {
+    let calls = 0;
+    const sheets = client(async (input, init) => {
+      calls++;
+      const url = new URL(String(input));
+      assert.equal(url.pathname, `/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`);
+      assert.equal(init?.method, "POST");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.valueInputOption, "RAW");
+      assert.equal(body.includeValuesInResponse, false);
+      assert.deepEqual(body.data, data.map((item) => ({ ...item, majorDimension: "ROWS" })));
+      return json({ spreadsheetId, totalUpdatedCells: 3 });
+    });
+    assert.deepEqual(await sheets.updateRanges(data), { updatedCells: 3 });
+    assert.equal(calls, 1);
+  });
+
+  it("格數不符、回應不完整：結果不明；5xx：不明；4xx：被拒", async () => {
+    for (const result of [{ spreadsheetId, totalUpdatedCells: 2 }, {}, { spreadsheetId: "other", totalUpdatedCells: 3 }]) {
+      await assert.rejects(client(async () => json(result)).updateRanges(data), isSheetsError("invalid_response", "unknown"));
+    }
+    await assert.rejects(client(async () => json({}, 503)).updateRanges(data), isSheetsError("request_failed", "unknown", 503));
+    await assert.rejects(client(async () => json({}, 400)).updateRanges(data), isSheetsError("request_failed", "rejected", 400));
+    await assert.rejects(client(async () => { throw new Error("offline"); }).updateRanges(data), isSheetsError("request_failed", "unknown"));
+  });
+
+  it("輸入不合格：不送出請求", async () => {
+    const sheets = client(async () => assert.fail("不應送出"));
+    for (const bad of [[], [{ range: "", values: [["a"]] }], [{ range: "'1. 廠商'!A1", values: [] }],
+      [{ range: "'1. 廠商'!A1", values: [[{}]] }]]) {
+      await assert.rejects(sheets.updateRanges(bad as never), isSheetsError("invalid_input", "not_attempted"));
+    }
+  });
+});

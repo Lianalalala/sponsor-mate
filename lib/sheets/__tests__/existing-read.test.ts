@@ -27,11 +27,11 @@ const tables = (patch: Partial<Record<"vendors" | "events" | "records", SheetCel
 
 describe("讀社團試算表①②③", () => {
   it("剛建好的空表：三個清單都是空的", () => {
-    assert.deepEqual(parseExistingSheets(tables()), { vendors: [], events: [], records: [] });
+    assert.deepEqual(parseExistingSheets(tables()), { vendors: [], events: [], records: [], vendorRows: {} });
     // Google 回傳只有標題、連說明列都省略時也一樣
     assert.deepEqual(
       parseExistingSheets({ vendors: [[...VENDOR_COLUMNS]], events: [[...EVENT_COLUMNS]], records: [[...RECORD_COLUMNS]] }),
-      { vendors: [], events: [], records: [] },
+      { vendors: [], events: [], records: [], vendorRows: {} },
     );
   });
 
@@ -56,6 +56,7 @@ describe("讀社團試算表①②③", () => {
     ]);
     assert.deepEqual(data.events, [{ id: "E-0001", name: "迎新", status: "招商中" }]);
     assert.deepEqual(data.records, [{ id: "R-0001", vendorId: "V-0001", eventId: "E-0001" }]);
+    assert.deepEqual(data.vendorRows, { "V-0001": 3, "V-0002": 5 });
   });
 
   it("標題被改過：停下來，不猜欄位", () => {

@@ -24,6 +24,8 @@ export interface ExistingSheetData {
   vendors: ExistingVendor[];
   events: ExistingEvent[];
   records: ExistingRecord[];
+  /** ①廠商ID → 試算表列號；寫入時更新既有廠商要用 */
+  vendorRows: Record<string, number>;
 }
 
 type SheetKey = "vendors" | "events" | "records";
@@ -81,7 +83,9 @@ function rowsOf<C extends string>(
 }
 
 export function parseExistingSheets(tables: Record<SheetKey, SheetCell[][]>): ExistingSheetData {
-  const vendors = rowsOf("vendors", tables.vendors, VENDOR_COLUMNS, "廠商ID").map(({ cells }) => ({
+  const vendorRowsRead = rowsOf("vendors", tables.vendors, VENDOR_COLUMNS, "廠商ID");
+  const vendorRows = Object.fromEntries(vendorRowsRead.map(({ rowNumber, cells }) => [cells.廠商ID, rowNumber]));
+  const vendors = vendorRowsRead.map(({ cells }) => ({
     id: cells.廠商ID,
     name: cells.廠商名稱,
     email: orNull(cells.Email),
@@ -101,7 +105,7 @@ export function parseExistingSheets(tables: Record<SheetKey, SheetCell[][]>): Ex
     vendorId: cells.廠商ID,
     eventId: cells.活動ID,
   }));
-  return { vendors, events, records };
+  return { vendors, events, records, vendorRows };
 }
 
 /** 三個分頁各讀一次（整頁，才看得到超出的欄位）；任何一頁失敗就整個失敗，不回傳部分資料 */

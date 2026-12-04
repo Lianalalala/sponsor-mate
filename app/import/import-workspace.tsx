@@ -2,7 +2,8 @@
 
 // /import 的畫面：放進檔案 → 確認欄位 → 一次處理完（D-025）。
 // 規則都在 lib/washing/（純程式、有測試）：write-plan.ts 算出能不能確認、要寫進①②③⑤什麼；
-// 這裡只負責顯示與操作。①②③的既有資料由伺服器讀社團試算表後傳進來；寫入按鈕先停用。
+// 這裡只負責顯示與操作。①②③的既有資料由伺服器讀社團試算表後傳進來；
+// 按「照計畫寫入」後由 /api/import/commit 用試算表最新內容重算一次再寫，不相信這裡算的結果。
 
 import { createContext, useContext, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
@@ -52,6 +53,25 @@ import {
 } from "./upload-steps";
 
 const STEPS = ["放進舊資料", "確認欄位", "一次處理完"];
+
+/** 一批最多幾列（12/4 定案；伺服器和資料庫也會擋） */
+const MAX_IMPORT_ROWS = 500;
+
+interface WriteCounts {
+  events: number;
+  vendorsCreated: number;
+  vendorsUpdated: number;
+  records: number;
+  staging: number;
+}
+type WriteState =
+  | { kind: "idle" }
+  | { kind: "writing" }
+  | { kind: "done"; counts: WriteCounts }
+  | { kind: "error"; message: string; rows: number[] };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** 伺服器讀社團試算表得到的①廠商、②活動、③往來紀錄（D-025） */
 export interface ExistingData {
@@ -125,7 +145,7 @@ export default function ImportWorkspace({ userEmail, existing }: { userEmail: st
         ))}
       </ol>
       <p className="mt-2 text-[15px] text-[#46636D]">
-        檔案只在處理當下讀進伺服器的記憶體，處理完就丟掉，不會存在伺服器上。這一頁還不會寫進任何試算表。
+        檔案只在處理當下讀進伺服器的記憶體，處理完就丟掉，不會存在伺服器上。最後一步按「照計畫寫入」才會寫進社團資料庫。
       </p>
 
       {error && (
@@ -201,6 +221,32 @@ function ReviewStep({
   const [rows, setRows] = useState<WashedRow[]>(output.rows);
   const [choices, setChoices] = useState<ImportChoices>(EMPTY_CHOICES);
   const [batch] = useState(newBatch);
+  const [write, setWrite] = useState<WriteState>({ kind: "idle" });
+
+  async function submitWrite() {
+    setWrite({ kind: "writing" });
+    try {
+      const response = await fetch("/api/import/commit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batchId: batch.batchId, sourceName: fileName, rows, choices }),
+      });
+      const data: unknown = await response.json().catch(() => null);
+      if (response.ok && isRecord(data) && data.ok === true && isRecord(data.counts)) {
+        setWrite({ kind: "done", counts: data.counts as unknown as WriteCounts });
+        return;
+      }
+      const message = isRecord(data) && typeof data.message === "string" ? data.message : "寫入失敗，請稍後再試。";
+      const changedRows = isRecord(data) && Array.isArray(data.rows) ? data.rows.filter(Number.isInteger) : [];
+      setWrite({ kind: "error", message, rows: changedRows as number[] });
+    } catch {
+      setWrite({
+        kind: "error",
+        message: "連線中斷，不確定有沒有寫進去。請先不要重按，重新整理頁面；如果看到這批已寫入就不用再做，否則請聯絡專案開發者。",
+        rows: [],
+      });
+    }
+  }
 
   const context: ImportContext = useMemo(
     () => ({
@@ -300,7 +346,12 @@ function ReviewStep({
         )}
       </div>
 
-      <PlanPreview review={review} />
+      <PlanPreview
+        review={review}
+        write={write}
+        tooMany={rows.length > MAX_IMPORT_ROWS}
+        onWrite={() => void submitWrite()}
+      />
     </section>
   );
 }
@@ -1089,7 +1140,17 @@ function PlanPart({ title, summary, children }: { title: string; summary: string
   );
 }
 
-function PlanPreview({ review }: { review: ImportReview }) {
+function PlanPreview({
+  review,
+  write,
+  tooMany,
+  onWrite,
+}: {
+  review: ImportReview;
+  write: WriteState;
+  tooMany: boolean;
+  onWrite: () => void;
+}) {
   const { plan } = review;
   const stagingRows = plan.staging.append.map((cells) =>
     Object.fromEntries(STAGING_COLUMNS.map((column, index) => [column, cells[index]])),
@@ -1127,13 +1188,36 @@ function PlanPreview({ review }: { review: ImportReview }) {
       >
         {stagingRows.length > 0 ? <SheetTable columns={STAGING_COLUMNS} rows={stagingRows} /> : empty}
       </PlanPart>
-      <div className="flex flex-wrap items-center gap-4 border-t border-[#E3EDF0] px-4 py-4">
-        <button type="button" className={buttonPrimary} disabled aria-describedby="write-disabled">
-          照計畫寫入①②③⑤
-        </button>
-        <p id="write-disabled" className="font-medium text-[#8A6100]">
-          寫入功能尚未開放
+      <div className="space-y-3 border-t border-[#E3EDF0] px-4 py-4">
+        <p className="text-[15px] text-[#8A6100]">
+          匯入舊資料完成前，請不要手動修改社團資料庫試算表。寫入前系統會再讀一次試算表，有變動就整批不寫，請你重新確認。
         </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            className={buttonPrimary}
+            disabled={tooMany || write.kind === "writing" || write.kind === "done"}
+            onClick={onWrite}
+          >
+            {write.kind === "writing" ? "寫入中…" : "照計畫寫入①②③⑤"}
+          </button>
+          {tooMany && (
+            <p className="font-medium text-[#B3261E]">一次最多匯入 {MAX_IMPORT_ROWS} 列，請把檔案分成幾份再匯入。</p>
+          )}
+          {write.kind === "writing" && <p role="status">正在寫進社團的試算表，請不要關閉頁面，也不用重按。</p>}
+        </div>
+        {write.kind === "done" && (
+          <p role="status" className="border-l-4 border-[#2E7D32] bg-[#F3FAF5] px-4 py-3">
+            寫入完成：②新增 {write.counts.events} 個活動、①新增 {write.counts.vendorsCreated} 家廠商、
+            更新 {write.counts.vendorsUpdated} 家、③新增 {write.counts.records} 筆往來紀錄、⑤留底 {write.counts.staging} 筆。
+          </p>
+        )}
+        {write.kind === "error" && (
+          <p role="alert" className="border-l-4 border-[#B3261E] bg-[#FDF3F2] px-4 py-3">
+            {write.message}
+            {write.rows.length > 0 && `（第 ${write.rows.join("、")} 列）`}
+          </p>
+        )}
       </div>
     </section>
   );
