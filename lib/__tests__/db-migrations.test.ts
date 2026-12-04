@@ -1,38 +1,15 @@
-// 第 2 步：社團、成員名單、社團連接三張表的結構。
-// 用 Kysely 的 DummyDriver 執行 migration：只產生 SQL、不連資料庫，再檢查 SQL 內容。
+// 資料表結構：只把 migration 轉成 SQL、不連資料庫，再檢查 SQL 內容。
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import {
-  DummyDriver,
-  Kysely,
-  PostgresAdapter,
-  PostgresIntrospector,
-  PostgresQueryCompiler,
-} from "kysely";
-
+import { migrationSql } from "../db/migration-sql.ts";
 import { migrations } from "../db/migrations.ts";
 
 async function sqlOf(direction: "up" | "down"): Promise<string[]> {
-  const statements: string[] = [];
-  const db = new Kysely<unknown>({
-    dialect: {
-      createAdapter: () => new PostgresAdapter(),
-      createDriver: () => new DummyDriver(),
-      createIntrospector: (kysely) => new PostgresIntrospector(kysely),
-      createQueryCompiler: () => new PostgresQueryCompiler(),
-    },
-    log: (event) => {
-      statements.push(event.query.sql);
-    },
-  });
-  for (const migration of Object.values(migrations)) {
-    if (direction === "up") await migration.up(db);
-    else await migration.down?.(db);
-  }
-  await db.destroy();
-  return statements;
+  // 還原要從最新的 migration 開始往回
+  const ordered = direction === "up" ? Object.values(migrations) : Object.values(migrations).reverse();
+  return (await Promise.all(ordered.map((m) => migrationSql(m, direction)))).flat();
 }
 
 const createStatement = (statements: string[], table: string) => {
@@ -50,9 +27,9 @@ describe("migration 名稱", () => {
 });
 
 describe("建表（up）", () => {
-  it("依序建立 club → club_member → club_connection（後兩張要參照 club）", async () => {
-    const tables = (await sqlOf("up")).map((s) => s.match(/^create table "(\w+)"/)?.[1]);
-    assert.deepEqual(tables, ["club", "club_member", "club_connection"]);
+  it("依序建立社團三張表，再建立建表作業紀錄", async () => {
+    const tables = (await sqlOf("up")).flatMap((s) => s.match(/^create table "(\w+)"/)?.[1] ?? []);
+    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning"]);
   });
 
   it("club：id、名稱、建立時間", async () => {
@@ -142,8 +119,8 @@ describe("建表（up）", () => {
 });
 
 describe("還原（down）", () => {
-  it("反過來刪：先刪參照 club 的兩張，最後刪 club", async () => {
-    const dropped = (await sqlOf("down")).map((s) => s.match(/^drop table "(\w+)"/)?.[1]);
-    assert.deepEqual(dropped, ["club_connection", "club_member", "club"]);
+  it("反過來刪：先刪建表作業紀錄，最後刪 club", async () => {
+    const dropped = (await sqlOf("down")).flatMap((s) => s.match(/^drop table "(\w+)"/)?.[1] ?? []);
+    assert.deepEqual(dropped, ["spreadsheet_provisioning", "club_connection", "club_member", "club"]);
   });
 });

@@ -1,17 +1,18 @@
 // 在 Neon 建立／更新資料表。只在本機手動執行，不會在部署時自動跑。
 //
 // 用法：
-//   npm run db:migrate              只列出會建立或修改哪些表，不改資料庫
+//   npm run db:migrate              只列出會建立或修改哪些表、待執行的 SQL，不改資料庫
 //   npm run db:migrate -- --apply   真的執行
 //
 // 執行前先確認 .env.local 的 DATABASE_URL 指向哪個 Neon branch（本機開發用 dev，不是正式環境的 main）。
-// 這個腳本不會印出連線字串、密碼或任何資料內容，只印表名和欄位名。
+// 這個腳本不會印出連線字串、密碼或任何資料內容，只印表名、欄位名和建表 SQL。
 
 import { getMigrations } from "better-auth/db/migration";
 import { Migrator } from "kysely/migration";
 
 import { buildAuthOptions } from "../lib/auth.ts";
 import { createDb, isDatabaseConfigured } from "../lib/db/index.ts";
+import { migrationSql } from "../lib/db/migration-sql.ts";
 import { migrations } from "../lib/db/migrations.ts";
 
 const apply = process.argv.includes("--apply");
@@ -66,7 +67,10 @@ try {
     if (pending.length === 0) {
       console.log("- 已是最新，不用改");
     } else {
-      for (const m of pending) console.log(`- 待執行：${m.name}`);
+      for (const m of pending) {
+        console.log(`- 待執行：${m.name}`);
+        if (!apply) for (const statement of await migrationSql(m.migration)) console.log(`\n${statement};`);
+      }
       if (apply) {
         const { error, results } = await migrator.migrateToLatest();
         for (const r of results ?? []) console.log(`- ${r.migrationName}：${r.status === "Success" ? "完成" : r.status}`);

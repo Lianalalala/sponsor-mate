@@ -1,7 +1,8 @@
-// 在真的資料庫上確認三張表的檢查規則有生效（npm test 不連資料庫，測不到這一層）。
+// 在真的資料庫上確認資料表的檢查規則有生效（npm test 不連資料庫，測不到這一層）。
 // 用法：npm run db:check（要先 npm run db:migrate -- --apply）
 //
 // 所有測試資料都在一個交易（transaction）裡，跑完整個取消（rollback），資料庫不會留下任何東西。
+// 例外：「兩個人同時按」要用兩條真的連線，只能真的寫進去，跑完馬上刪掉（scripts/db-check-provisioning.ts）。
 // 只印測試名稱和結果，不印連線字串或資料內容。
 // 只在本機對 dev branch 跑，不要對正式環境跑。
 
@@ -10,6 +11,7 @@ import { sql, type Kysely, type Transaction } from "kysely";
 import { completeConnectionIn, reasonForUniqueViolation } from "../lib/club-connect/complete.ts";
 import { parseKey } from "../lib/crypto/secret-box.ts";
 import { createDb, isDatabaseConfigured, type Database } from "../lib/db/index.ts";
+import { CheckFailed, checkConcurrency, PROVISIONING_CASES, type Case } from "./db-check-provisioning.ts";
 
 if (!isDatabaseConfigured()) {
   console.error("找不到 DATABASE_URL。請確認 .env.local 有設定，並用 npm run db:check 執行。");
@@ -29,16 +31,6 @@ const CONNECT_INPUT = {
   refreshToken: "1//fake-refresh-token-for-db-check",
   scopes: ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/drive.file"],
 };
-
-/** 檢查項目自己判斷不符合預期時拋出 */
-class CheckFailed extends Error {}
-
-type Expect = "accept" | { reject: string };
-interface Case {
-  name: string;
-  expect: Expect;
-  run: (trx: Transaction<Database>, clubId: string) => Promise<unknown>;
-}
 
 const insertConnection = (
   trx: Transaction<Database>,
@@ -189,6 +181,7 @@ const CASES: Case[] = [
       await expectUniqueReason(add, "already_member");
     },
   },
+  ...PROVISIONING_CASES,
 ];
 
 /** 執行一次應該違反唯一性的操作，確認 reasonForUniqueViolation 認得出是哪一條規則 */
@@ -207,6 +200,13 @@ class Rollback extends Error {}
 
 function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error ? String(error.code) : undefined;
+}
+
+/** 擋下來的規則名稱（只有名稱，不含資料） */
+function errorConstraint(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "constraint" in error && error.constraint
+    ? String(error.constraint)
+    : undefined;
 }
 
 const db: Kysely<Database> = createDb(process.env.DATABASE_URL as string);
@@ -228,9 +228,11 @@ try {
         outcome =
           error instanceof CheckFailed
             ? `失敗：${error.message}`
-            : testCase.expect !== "accept" && code === testCase.expect.reject
+            : testCase.expect !== "accept" &&
+                code === testCase.expect.reject &&
+                (testCase.expect.constraint === undefined || testCase.expect.constraint === errorConstraint(error))
               ? "通過（資料庫拒絕了）"
-              : `失敗：錯誤代碼 ${code ?? "未知"}`;
+              : `失敗：錯誤代碼 ${code ?? "未知"}，規則 ${errorConstraint(error) ?? "無"}`;
       }
       await sql`rollback to savepoint check_case`.execute(trx);
       if (outcome.startsWith("失敗")) failures++;
@@ -250,5 +252,7 @@ try {
   await db.destroy();
 }
 
-console.log(failures === 0 ? `\n全部 ${CASES.length} 項通過，測試資料已全部取消。` : `\n${failures} 項失敗。`);
+failures += await checkConcurrency(process.env.DATABASE_URL as string);
+const total = CASES.length + 2;
+console.log(failures === 0 ? `\n全部 ${total} 項通過，測試資料已全部取消或刪除。` : `\n${failures} 項失敗。`);
 process.exitCode = failures === 0 ? 0 : 1;

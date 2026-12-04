@@ -51,7 +51,30 @@ export interface Database {
     /** 發現授權失效的時間；null 代表目前有效 */
     revoked_at: Date | null;
   };
+  /** 建表作業紀錄（lib/provisioning/store.ts）；同一社團只能有一筆還沒解除的作業 */
+  spreadsheet_provisioning: {
+    /** 作業編號（operationId） */
+    id: Generated<string>;
+    club_id: string;
+    status: Generated<ProvisioningStatus>;
+    /** Google 給的 ID，可能是半成品；不等於 club.spreadsheet_id */
+    spreadsheet_id: string | null;
+    stage: "create" | "initialize" | "save" | null;
+    review_reason: string | null;
+    requested_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+    completed_at: Date | null;
+    resolution: "bound" | "released" | null;
+    resolution_evidence: ProvisioningEvidence | null;
+    resolution_note: string | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+  };
 }
+
+export type ProvisioningStatus = "in_progress" | "needs_review" | "completed" | "released";
+export type ProvisioningEvidence = "file_complete" | "file_deleted" | "not_found_after_wait";
 
 export type ConnectionState = "active" | "revoked" | "invalid";
 
