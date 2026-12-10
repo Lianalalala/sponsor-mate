@@ -3,19 +3,22 @@ import {
   approveReview, reconcileReview, submitForReview,
   type MailReview, type ReviewActor, type ReviewDraft,
 } from "../../../mail-review/index.ts";
-import { checkPreSend, type PreSendInput } from "../../../pre-send/index.ts";
-import { evaluateDailyQuota, type MailRecord } from "../../../rules/index.ts";
-import { evaluateSendGuards, type SendGuardActor, type SendGuardBinding, type SendGuardVendor } from "../../guards.ts";
+import type { PreSendInput } from "../../../pre-send/index.ts";
+import type { MailRecord } from "../../../rules/index.ts";
+import type { SendGuardActor, SendGuardBinding, SendGuardVendor } from "../../guards.ts";
+import { checkMailSendPreflight, type PreflightHistory } from "../../preflight.ts";
 
 export interface OfflineFlowActor extends ReviewActor, SendGuardActor {}
 
 export interface OfflineMailContext {
+  readonly source: "trusted_server" | "untrusted";
   readonly draft: ReviewDraft;
   readonly review: MailReview | null;
   readonly vendor: SendGuardVendor | null;
   readonly preSend: Omit<PreSendInput, "draft">;
   /** 模擬 loader 須提供同社團完整歷史；型別本身無法證明來源或完整性。 */
   readonly history: readonly MailRecord[];
+  readonly historyScope: Omit<PreflightHistory, "records">;
 }
 
 export type SimulationOutcome = "simulated_success" | "simulated_failure" | "unknown";
@@ -71,6 +74,7 @@ export function createOfflineFlow(deps: OfflineFlowDependencies) {
       }
       const mail = await deps.loadContext(actor.clubId, draftId);
       if (!mail) return { ok: false, result: blocked("not_found") };
+      if (mail.source !== "trusted_server") return { ok: false, result: blocked("untrusted_source") };
       if (!mail.draft || mail.draft.id !== draftId || mail.draft.clubId !== actor.clubId) {
         return { ok: false, result: blocked("scope_mismatch") };
       }
@@ -113,14 +117,13 @@ export function createOfflineFlow(deps: OfflineFlowDependencies) {
         }
         review = reconciled.review;
       }
-      const preSend = checkPreSend({ ...mail.preSend, draft: mail.draft });
-      if (preSend.status !== "pass") return blocked("pre_send");
-      const guards = evaluateSendGuards({ actor, draft: mail.draft, review, vendor: mail.vendor });
-      if (guards.status !== "guards_passed") return blocked("guards");
-      if (review?.status !== "approved" || !text(preSend.referenceRevision)) return blocked("review_missing");
-      const quota = evaluateDailyQuota({ clubId: actor.clubId, mails: mail.history, now: at });
-      if (quota.shouldPause) return blocked("quota");
-      const binding = Object.freeze({ ...guards.binding, referenceRevision: preSend.referenceRevision });
+      const preflight = checkMailSendPreflight({
+        source: mail.source, actor, draft: mail.draft, review, vendor: mail.vendor,
+        preSend: mail.preSend, history: { ...mail.historyScope, records: mail.history }, now: at,
+      });
+      if (preflight.status !== "prechecked") return blocked(preflight.reason);
+      if (review?.status !== "approved") return blocked("review_missing");
+      const binding = preflight.binding;
       const attemptId = await deps.claimSimulation(binding);
       if (!text(attemptId)) return blocked("attempt_unavailable");
 
