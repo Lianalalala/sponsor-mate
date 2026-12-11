@@ -128,6 +128,8 @@ export async function commitVendorFile(request: Request, access: Access): Promis
   } catch {
     await store.markNeedsReview(id, "progress_unrecorded_vendors_create").catch(() => {});
     console.error("vendor import: 已寫入但紀錄沒更新");
+    return Response.json({ ok: false, code: "write_unconfirmed", message: "資料可能已寫入，但完成狀態尚未保存。請勿重送，請聯絡開發者核對。" },
+      { status: 502, headers: { "Cache-Control": "no-store" } });
   }
   return Response.json({ ok: true, dryRun: false, stats: result.stats });
 }

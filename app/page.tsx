@@ -12,7 +12,7 @@ import { SignOut } from "./sign-out";
 
 const RESULT_KEYS = ["connect", "connect_error", "sheet", "sheet_error"];
 
-export default async function Landing(props: PageProps<"/">) {
+async function Landing(props: PageProps<"/">) {
   const params = await props.searchParams;
   const query = new URLSearchParams();
   for (const key of RESULT_KEYS) {
@@ -96,8 +96,15 @@ export default async function Landing(props: PageProps<"/">) {
   );
 }
 
+export default function LandingPage(props: PageProps<"/">) {
+  return <Suspense fallback={<p className="p-6" role="status">正在載入 Sponsor Mate…</p>}><Landing {...props} /></Suspense>;
+}
+
 async function NavActions() {
-  const user = await getCurrentUser(await headers()).catch(() => null);
+  const requestHeaders = await headers();
+  let user, unavailable = false;
+  try { user = await getCurrentUser(requestHeaders); } catch { unavailable = true; }
+  if (unavailable) return <Link href="/login" role="alert" className="text-sm underline">暫時無法確認登入，查看狀態</Link>;
   return <StartButtons signedIn={user !== null} email={user?.email} />;
 }
 

@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import OnboardingShell, { Avatar, Notice, ui } from "@/components/onboarding/shell";
 import { loadOnboarding } from "@/lib/onboarding/current";
+import { isAuthConfigured } from "@/lib/auth";
 import { GoogleSignIn, SwitchAccount } from "./google-sign-in";
 
 export const metadata = { title: "開始使用｜最強一人公關部" };
@@ -35,6 +36,8 @@ export default async function Welcome(props: PageProps<"/onboarding">) {
           </Link>
           <SwitchAccount />
         </div>
+      ) : !isAuthConfigured() ? (
+        <Notice kind="error" message="登入功能還沒設定完成，請聯絡專案開發者。（AUTH_NOT_CONFIGURED）" />
       ) : (
         <GoogleSignIn />
       )}

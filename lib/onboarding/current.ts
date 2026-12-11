@@ -26,7 +26,6 @@ export async function loadOnboarding(): Promise<OnboardingContext> {
       ? dbProvisioningStore(db, user.id)
           .readState(user.clubId)
           .then((state) => (state ? spreadsheetPanel(state) : { kind: "can_create" as const }))
-          .catch(() => null)
       : Promise.resolve(null),
   ]);
   return { user, profile, panel };

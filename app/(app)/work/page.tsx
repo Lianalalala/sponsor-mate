@@ -1,33 +1,15 @@
-import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
-
-import { memberPageData } from "@/lib/member-page/mock-data";
-
 import { requireRole } from "../require-role";
-import MemberWorkspace from "./member-workspace";
 
-export const metadata: Metadata = {
-  title: "我的工作",
-  robots: { index: false },
-};
-
-// 組員頁（D-034）：組員和公關長都看得到；
-// 沒登入、或登入了但不在成員名單一律導回首頁（requireRole 在伺服器端檢查）。
-async function WorkGate() {
-  const user = await requireRole("member");
-
-  // 目前用假資料；之後換成依 user 的社團讀真資料。
-  const data = memberPageData;
-  // 公關長本來就能寄；組員要看公關長有沒有打開總開關（D-034）。
-  const canSend = user.role === "pr_lead" || data.memberCanSend;
-
-  return <MemberWorkspace data={data} canSend={canSend} />;
+export const metadata = { title: "我的工作", robots: { index: false } };
+async function Work() {
+  await requireRole("member");
+  return <main className="px-4 py-8 sm:px-8">
+    <h1 className="text-2xl font-semibold">我的工作</h1>
+    <p className="mt-3 leading-7">先從社團資料工作區查看廠商、活動與往來進度。</p>
+    <Link href="/workspace/records" className="mt-5 inline-block rounded-lg bg-rose-strong px-4 py-3 text-white">查看正式往來紀錄</Link>
+    <p className="mt-5 text-sm text-ink-muted">個人分配、草稿送審與寄信尚未開放。此頁不會模擬寄出、核准、解除待確認或保存任務。</p>
+  </main>;
 }
-
-export default function WorkPage() {
-  return (
-    <Suspense fallback={<p className="px-8 py-6 text-ink-muted">正在確認登入狀態…</p>}>
-      <WorkGate />
-    </Suspense>
-  );
-}
+export default function WorkPage() { return <Suspense fallback={<p role="status">正在確認工作權限…</p>}><Work /></Suspense>; }
