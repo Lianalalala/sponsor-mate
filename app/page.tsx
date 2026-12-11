@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
+import { BrandMark } from "./components/brand-logo";
 
 import { CLUB_NAME_MAX_LENGTH } from "@/lib/club-name";
 import { connectedClubSummary } from "@/lib/club-connect/complete";
@@ -106,10 +107,14 @@ function ConnectClub({ email }: { email: string }) {
 
 export default function Home(props: PageProps<"/">) {
   return (
-    <main className="min-h-screen bg-[#EAF3F5] px-4 py-16 text-[#14323C] sm:py-24">
+    <main className="flex-1 bg-[#FFF7E6] px-4 py-12 text-[#5B3D46] sm:py-20">
       <div className="mx-auto max-w-md">
-        <h1 className="text-3xl font-semibold">Sponsor Mate</h1>
-        <p className="mt-2 text-[#46636D]">社團公關部的招商小幫手。</p>
+        <div className="mb-6">
+          <BrandMark size={88} alt="Sponsor Mate 信封標誌" />
+        </div>
+        <p className="mb-2 text-sm font-medium tracking-[0.12em] text-[#95616C]">最強一人公關部</p>
+        <h1 className="text-4xl font-semibold tracking-tight">Sponsor Mate</h1>
+        <p className="mt-3 text-[#85515E]">社團公關部的招商小幫手。</p>
         <Suspense fallback={<p className="mt-6 text-[#46636D]">正在確認登入狀態…</p>}>
           <Entries searchParams={props.searchParams} />
         </Suspense>
