@@ -187,3 +187,11 @@ D-032 仍暫定；本輪不實作 Drive／④封存、Neon schema、正式寄送
 HTTP 4xx 不單獨構成 failed 證據；拒絕證據須由可信後端獨立查驗並綁定作業／execution／version，否則維持 unknown。
 未決寄件全社團暫停策略，以及人工未寄出是否映射為 failed + confirmed_not_sent，仍待 Liana 確認；
 定案前不放寬 Preflight，也不將 Fake 的候選人工處理映射當成正式重送授權。
+
+## Gmail Adapter 與④回寫（PR #24 之後的獨立分支）
+
+上節「沒有 Gmail 實作」描述 PR #24 契約範圍；本分支另新增 `delivery.ts` 的 server-only 入口。
+`gmail-adapter.ts` 實作單次 Dispatch → MIME／附件驗證 → 一次 Gmail HTTP → 保存結果；
+④由獨立的 `sheets/mail-writeback.ts` 處理，使用持久化工作抽象接口，與寄信補償分離。
+正式 Neon Store／outbox 原子性、OAuth 接線與真實 E2E 尚未完成；離線 Fake 不構成跨程序冪等保證。
+完整接線、25 欄映射、重讀核對及限制見 [DELIVERY.md](./DELIVERY.md)。
