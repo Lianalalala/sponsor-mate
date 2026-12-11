@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { generateDraft } from "../../drafts/index.ts";
 import { classifyInvitation, type MailRecord } from "../../rules/index.ts";
 import type { MailReview, ReviewDraft } from "../../mail-review/index.ts";
 import {
   createOfflineFlow, type OfflineFlowActor, type OfflineFlowDependencies, type OfflineMailContext,
   type SimulationBinding, type SimulationOutcome, type SimulationRecord,
 } from "./helpers/offline-flow.ts";
+import { mailFixture as fixture } from "./helpers/mail-fixture.ts";
 
 type Mutable<T> = T extends readonly (infer U)[] ? Mutable<U>[] :
   T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;
@@ -25,54 +25,12 @@ const sender: OfflineFlowActor = {
   id: "sender-a", clubId: "club-a", canSubmitForReview: true, canApprove: false, canSend: true,
 };
 
-function fixture(): Mutable<OfflineMailContext> {
-  const generated = generateDraft({
-    kind: "initial_invitation", subject: "{{活動}}合作邀約", body: "{{窗口}}您好：\n{{需求}}",
-  }, { 活動: "虛構社團成果展", 窗口: "虛構窗口", 需求: "希望洽談虛構活動用品贊助。" });
-  assert.ok(generated.ok);
-  assert.equal(generated.draft.perMessageApproval, "not_approved");
-  const draft: ReviewDraft = {
-    id: request.draftId, revision: "draft-v1", clubId: "club-a",
-    subject: generated.draft.subject, body: generated.draft.body,
-    to: ["contact@example.invalid"], cc: [], bcc: [], contactId: "contact-a",
-    vendor: { id: "vendor-a", name: "虛構廠商" },
-    event: { id: "event-a", name: "虛構社團成果展", date: "2026-12-20", fields: { venue: "虛構場地" } },
-    attachments: [{ fileRef: "fixture-proposal", version: "v1" }],
-    links: [{ url: "https://files.example.invalid/proposal", resourceVersion: "file-v1" }],
-  };
-  return mutableClone<OfflineMailContext>({
-    draft, review: null,
-    vendor: { clubId: draft.clubId, vendorId: draft.vendor.id!, revision: "vendor-v1",
-      stopContact: { status: "confirmed", value: false } },
-    history: [],
-    preSend: {
-      references: {
-        revision: "reference-v1", vendor: { status: "confirmed", value: structuredClone(draft.vendor) },
-        contact: { status: "confirmed", value: {
-          id: draft.contactId, vendorId: draft.vendor.id, email: draft.to[0], validity: "current",
-        } },
-        event: { status: "confirmed", value: structuredClone(draft.event) },
-      },
-      policy: {
-        requiredEventFields: ["venue"], linksRequired: true,
-        attachments: { requirement: "required", expected: { status: "confirmed", value: structuredClone(draft.attachments) } },
-      },
-      evidence: { source: "trusted_server", links: [{
-        ...draft.links[0], draftId: draft.id, draftRevision: draft.revision, referenceRevision: "reference-v1",
-        recipientEmail: draft.to[0], attachmentSnapshot: structuredClone(draft.attachments),
-        reviewerId: "evidence-reviewer-a", checkedAt: "2026-12-01T09:59:00+08:00",
-        availability: "reachable", access: "allowed",
-      }] },
-    },
-  });
-}
-
 // 僅在測試中建立的 Map／spy；不讀環境、檔案、網路，也不建立正式資料庫 schema。
 function harness() {
   const state = {
     actor: sender as OfflineFlowActor | null, context: fixture(), at: NOW,
     outcome: "simulated_success" as SimulationOutcome,
-    throwSender: false, failLoad: false, failRecord: false, wrongScope: false,
+    throwSender: false, failLoad: false, failRecord: false, failReviewSave: false, wrongScope: false,
     sent: [] as ReviewDraft[], results: [] as SimulationRecord[],
     loadCalls: [] as string[], claimCalls: 0,
   };
@@ -89,6 +47,7 @@ function harness() {
       return context;
     },
     async saveReview(clubId, draftId, review: MailReview) {
+      if (state.failReviewSave) throw new Error("mock review storage unavailable");
       assert.equal(clubId, state.context.draft.clubId);
       assert.equal(draftId, state.context.draft.id);
       state.context.review = mutableClone(review);
@@ -322,5 +281,35 @@ describe("首次邀約離線整合（真核心、模擬身分／寄送／結果�
     assert.equal((await createOfflineFlow(h.deps).simulate(request)).status, "blocked");
     assert.equal(h.state.sent.length, 1);
     assert.deepEqual(h.state.context.history, []);
+  });
+
+  it("審核失效保存失敗時不取得模擬作業，也不繼續寄送", async () => {
+    const h = harness(); await approve(h);
+    h.state.context.draft.body += "changed";
+    h.state.failReviewSave = true;
+    assert.equal((await h.flow.simulate(request)).status, "blocked");
+    assert.equal(h.state.claimCalls, 0);
+    assert.equal(h.state.sent.length, 0);
+  });
+
+  it("loader 來源不可信時拒絕，前端不能補上來源聲明", async () => {
+    const h = harness(); await approve(h);
+    h.state.context.source = "untrusted";
+    assert.equal((await h.flow.simulate({ ...request, source: "trusted_server" })).status, "blocked");
+    assert.equal(h.state.claimCalls, 0);
+    assert.equal(h.state.sent.length, 0);
+  });
+
+  it("共用 Preflight 拒絕未知或跨社團歷史，模擬寄送器零呼叫", async () => {
+    for (const foreign of [false, true]) {
+      const h = harness(); await approve(h);
+      if (foreign) h.state.context.historyScope.clubId = "club-b";
+      else h.state.context.historyScope.completeness = "unknown";
+      const result = await h.flow.simulate(request);
+      assert.equal(result.status, "blocked");
+      if (result.status === "blocked") assert.equal(result.reason, "history_unconfirmed");
+      assert.equal(h.state.claimCalls, 0);
+      assert.equal(h.state.sent.length, 0);
+    }
   });
 });
