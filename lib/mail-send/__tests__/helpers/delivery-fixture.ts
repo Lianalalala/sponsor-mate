@@ -9,6 +9,7 @@ import { MAIL_COLUMNS } from "../../../sheets/schema.ts";
 import { RECORD_COLUMNS } from "../../../washing/write-plan.ts";
 import { createMailWritebackWorker, type MailWritebackTransport } from "../../../sheets/mail-writeback.ts";
 import type { MailWritebackExecution, MailWritebackOutcome, MailWritebackStore, SentMailSnapshot } from "../../../sheets/mail-writeback-contract.ts";
+import { writebackPersistenceState } from "../../../sheets/mail-writeback-contract.ts";
 import type { SheetsConnection } from "../../../sheets/transport.ts";
 import { createFakeAttemptAdapter, fakeMailKey, type FakeAttemptState } from "./fake-attempt-adapter.ts";
 import { mailFixture, type Mutable } from "./mail-fixture.ts";
@@ -22,6 +23,8 @@ export const fixtureHash = createHash("sha256").update(fixtureBytes).digest("hex
 
 function makeMail(clubId: string, draftId: string): Mutable<CurrentAttemptMail> {
   const mail = mailFixture(); mail.draft.clubId = clubId; mail.draft.id = draftId; mail.vendor!.clubId = clubId;
+  for (const file of mail.draft.attachments) file.metadata = { fileName: "虛構企劃書.pdf", contentType: "application/pdf",
+    byteLength: fixtureBytes.byteLength, sha256: fixtureHash };
   for (const proof of mail.preSend.evidence!.links) proof.draftId = draftId;
   const actor = { id: `fixture-reviewer-${clubId}`, clubId, canSubmitForReview: true, canApprove: true };
   const submitted = submitForReview(mail.draft, actor, "2026-12-11T11:00:00+08:00"); assert.ok(submitted.ok);
@@ -39,6 +42,7 @@ interface Job {
   digest: string | null;
   claim: MailWritebackExecution | null;
   outcome: MailWritebackOutcome;
+  persistedState: "pending" | "complete" | "needs_review";
 }
 
 export function deliveryHarness() {
@@ -66,13 +70,13 @@ export function deliveryHarness() {
           relation: { clubId: execution.clubId, recordId: "fixture-record-a", vendorId: immutableDraft.vendor.id!, eventId: immutableDraft.event.id! },
           contentVersion: { ...original.currentVersion, reference: "fixture-controlled-version-ref" },
           attachmentVersions: immutableDraft.attachments.map(f => ({ clubId: execution.clubId, draftId: immutableDraft.id,
-            draftRevision: immutableDraft.revision, fileRef: f.fileRef!, version: f.version!, fileName: "虛構企劃書.pdf", sha256: fixtureHash })),
+            draftRevision: immutableDraft.revision, fileRef: f.fileRef!, version: f.version!, ...f.metadata! })),
           kind: "首次邀約", summary: "虛構合作邀約摘要", createdBy: "fixture-author", createdAt: "2026-12-11T10:00:00+08:00",
           updatedBy: result.value.binding.actorId, updatedAt: state.at });
         if (controls.failDuringOutbox) throw new Error("fixture outbox preparation failure");
         assert.equal(jobs.has(result.value.id), false);
         jobs.set(result.value.id, { snapshot, sheet: { clubId: execution.clubId, spreadsheetId: `fixture-sheet-${execution.clubId}` },
-          version: 0, started: false, digest: null, claim: null, outcome: { status: "pending" } });
+          version: 0, started: false, digest: null, claim: null, outcome: { status: "pending" }, persistedState: "pending" });
     },
   });
   const store: MailDeliveryStore = { ...attemptStore,
@@ -114,7 +118,7 @@ export function deliveryHarness() {
       const job = current(execution);
       if (!job || (job.started && outcome.status === "pending")) return false;
       if (controls.failFinish) throw new Error("fixture private finish failure");
-      job.outcome = structuredClone(outcome); job.claim = null;
+      job.outcome = structuredClone(outcome); job.persistedState = writebackPersistenceState(outcome); job.claim = null;
       return true;
     },
   };

@@ -4,6 +4,7 @@ import type { ExpectedDraftVersion } from "../mail-storage/types.ts";
 import type { MemberRole } from "../members.ts";
 import type { PreSendInput } from "../pre-send/types.ts";
 import type { SendGuardActor, SendGuardVendor } from "./guards.ts";
+import type { AttemptQuotaSnapshot as TrustedAttemptQuotaSnapshot } from "../rules/daily-limit.ts";
 import type { MailSendPreflightBinding } from "./preflight.ts";
 
 /** 只由伺服器驗證登入後取得；不是 Cookie／token，不得從 request body 取得。 */
@@ -34,11 +35,7 @@ export interface CurrentAttemptMail {
 }
 
 /** Adapter 在鎖內取得；不是呼叫端可自報的計數，也不能只統計目前活動／草稿。 */
-export interface AttemptQuotaSnapshot {
-  readonly date: string;
-  readonly used: number;
-  readonly complete: boolean;
-}
+export type AttemptQuotaSnapshot = TrustedAttemptQuotaSnapshot;
 
 export interface AttemptTransactionSnapshot {
   readonly source: "locked_transaction";
@@ -108,6 +105,11 @@ export interface PreDispatchNotSentEvidence {
   readonly reason: "oauth_invalid_grant";
 }
 export interface RegisteredMailDispatch {
+  /** Store 從可信不可變 mail_draft_revision 載入；此標記本身不是認證。 */
+  readonly source: "immutable_mail_draft_revision";
+  readonly version: ExpectedDraftVersion;
+  /** 對應正式 approved_revision／approved_digest；完整社團、草稿、revision、SHA 均須相同。 */
+  readonly approvedVersion: ExpectedDraftVersion;
   readonly execution: SendAttemptExecution;
   /** 從登記時綁定的不可變核准版本重新載入，不接受任意草稿。 */
   readonly message: ReviewDraft;
@@ -155,7 +157,9 @@ export interface MailSendAttemptStore {
   markSendUnknown(execution: SendAttemptExecution, cause: SendUnknownCause): Promise<SendAttemptResult<MailSendAttempt>>;
   /**
    * 只可由目前仍有權限的同社團公關長處理 unknown，時間／處理者由後端保存。
-   * confirmed_not_sent 映射為 failed + resolution 尚待 Liana 確認；定案前正式 Adapter 不得解除未決。
+   * confirmed_not_sent → failed + resolution（釋放額度，保留有效核准）；confirmed_sent → sent + resolution。
+   * 不偽造 Gmail API ID；人工結論後舊 worker 不得覆寫，遲到結果須保存衝突事件。
+   * 再次寄件必須新 requestId、新作業並重查所有寄前條件，不能自動重送。
    */
   resolveUnknownAttempt(request: ResolveUnknownAttemptRequest, session: SendAttemptSession): Promise<SendAttemptResult<MailSendAttempt>>;
   /** 授權的恢復入口：嚴格超過五分鐘只轉 unknown，不釋放、不重送。批次系統權限另待確認。 */

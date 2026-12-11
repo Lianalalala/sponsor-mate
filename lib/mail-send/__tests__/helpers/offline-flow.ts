@@ -6,7 +6,8 @@ import {
 import type { PreSendInput } from "../../../pre-send/index.ts";
 import type { MailRecord } from "../../../rules/index.ts";
 import type { SendGuardActor, SendGuardBinding, SendGuardVendor } from "../../guards.ts";
-import { checkMailSendPreflight, type PreflightHistory } from "../../preflight.ts";
+import { checkMailSendPreflight } from "../../preflight.ts";
+import type { AttemptQuotaSnapshot } from "../../../rules/daily-limit.ts";
 
 export interface OfflineFlowActor extends ReviewActor, SendGuardActor {}
 
@@ -18,7 +19,7 @@ export interface OfflineMailContext {
   readonly preSend: Omit<PreSendInput, "draft">;
   /** 模擬 loader 須提供同社團完整歷史；型別本身無法證明來源或完整性。 */
   readonly history: readonly MailRecord[];
-  readonly historyScope: Omit<PreflightHistory, "records">;
+  readonly quota: AttemptQuotaSnapshot;
 }
 
 export type SimulationOutcome = "simulated_success" | "simulated_failure" | "unknown";
@@ -119,7 +120,7 @@ export function createOfflineFlow(deps: OfflineFlowDependencies) {
       }
       const preflight = checkMailSendPreflight({
         source: mail.source, actor, draft: mail.draft, review, vendor: mail.vendor,
-        preSend: mail.preSend, history: { ...mail.historyScope, records: mail.history }, now: at,
+        preSend: mail.preSend, quota: mail.quota, now: at,
       });
       if (preflight.status !== "prechecked") return blocked(preflight.reason);
       if (review?.status !== "approved") return blocked("review_missing");

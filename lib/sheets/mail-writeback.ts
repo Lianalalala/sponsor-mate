@@ -74,8 +74,9 @@ export function createMailWritebackWorker(deps: {
       let row: readonly string[];
       try { row = mapSentMailRow(snapshot); }
       catch (error) {
-        return finish(claim, { status: claim.action === "reconcile_only" ? "unknown" : "pending",
-          code: error instanceof MailRowError ? error.code : "invalid_metadata" });
+        const code = error instanceof MailRowError ? error.code : "invalid_metadata";
+        // 只有尚未 append 的缺少內容參照可等待補齊；錯誤 sent／核准／附件證據交 needs_review。
+        return finish(claim, { status: claim.action === "reconcile_only" ? "unknown" : code === "missing_reference" ? "pending" : "conflict", code });
       }
       let began = claim.action === "reconcile_only";
       let bindingChanged = false;

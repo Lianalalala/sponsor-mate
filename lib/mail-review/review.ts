@@ -41,7 +41,11 @@ function validDraft(value: unknown): value is ReviewDraft {
     !nullableText(value.event.id) || !nullableText(value.event.name) || !nullableText(value.event.date) ||
     !record(value.event.fields) || !Object.values(value.event.fields).every(nullableText)) return false;
   return Array.isArray(value.attachments) && Array.from(value.attachments).every((file) =>
-    record(file) && nullableText(file.fileRef) && nullableText(file.version),
+    record(file) && nullableText(file.fileRef) && nullableText(file.version) &&
+    (!Object.hasOwn(file, "metadata") || (record(file.metadata) &&
+      Object.keys(file.metadata).length === 4 && text(file.metadata.fileName) && text(file.metadata.contentType) &&
+      Number.isSafeInteger(file.metadata.byteLength) && (file.metadata.byteLength as number) > 0 &&
+      typeof file.metadata.sha256 === "string" && /^[a-f0-9]{64}$/.test(file.metadata.sha256))),
   ) && Array.isArray(value.links) && Array.from(value.links).every((link) =>
     record(link) && text(link.url) && nullableText(link.resourceVersion),
   );
@@ -82,7 +86,10 @@ function copyDraft(draft: ReviewDraft): ReviewDraft {
         a < b ? -1 : a > b ? 1 : 0,
       ))),
     }),
-    attachments: Object.freeze(draft.attachments.map((file) => Object.freeze({ fileRef: file.fileRef, version: file.version }))),
+    attachments: Object.freeze(draft.attachments.map((file) => Object.freeze({ fileRef: file.fileRef, version: file.version,
+      ...(file.metadata ? { metadata: Object.freeze({ fileName: file.metadata.fileName, contentType: file.metadata.contentType,
+        byteLength: file.metadata.byteLength, sha256: file.metadata.sha256 }) } : {}),
+    }))),
     links: Object.freeze(draft.links.map((link) => Object.freeze({ url: link.url, resourceVersion: link.resourceVersion }))),
   });
 }

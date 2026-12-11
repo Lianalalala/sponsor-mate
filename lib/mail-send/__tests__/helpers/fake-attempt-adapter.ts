@@ -68,7 +68,7 @@ export function createFakeAttemptAdapter(state: FakeAttemptState, hooks: {
     let count = state.otherQuota.get(fakeQuotaKey(clubId, date)) ?? 0;
     for (const { record: a } of state.attempts.values()) {
       if (a.binding.clubId !== clubId) continue;
-      // fixture 保守計入跨日未決；正式跨日／已寄日歸屬及歷史去重契約仍待 Liana 確認。
+      // fixture 保守計入跨日未決；正式日期歸屬與歷史去重由 Liana 的權威 Store 查詢處理。
       if (a.status === "sending" || a.status === "unknown" || (a.status === "sent" && a.quotaDate === date)) count++;
     }
     return count;
@@ -77,7 +77,8 @@ export function createFakeAttemptAdapter(state: FakeAttemptState, hooks: {
     const attempts = [...state.attempts.values()].map(a => a.record).filter(a => a.binding.clubId === actor.clubId);
     return {
       source: "locked_transaction", actor, mail: state.mails.get(fakeMailKey(actor.clubId, request.draftId)) ?? null,
-      now: state.at, quota: { date: toTaipeiDate(state.at)!, used: used(actor.clubId), complete: state.quotaComplete },
+      now: state.at, quota: { source: "mail_send_attempt", clubId: actor.clubId,
+        date: toTaipeiDate(state.at)!, used: used(actor.clubId), complete: state.quotaComplete },
       requestSeen: attempts.some(a => a.requestId === request.requestId),
       draftInFlight: attempts.some(a => a.binding.draftId === request.draftId && ["sending", "unknown"].includes(a.status)),
       draftAlreadySent: attempts.some(a => a.binding.draftId === request.draftId && a.status === "sent"),
@@ -154,7 +155,10 @@ export function createFakeAttemptAdapter(state: FakeAttemptState, hooks: {
           executionId: item.executionId, version: item.record.version }) as SendAttemptExecution;
         item.dispatch = { executionId: execution.executionId, executionVersion: execution.version,
           httpStarted: false, resultVersion: item.record.version };
-        return ok(Object.freeze({ execution, message: item.message, messageIdHeader: item.record.messageIdHeader }));
+        const version = { clubId: actor.clubId, draftId: item.record.binding.draftId,
+          draftRevision: item.record.binding.draftRevision, sha256: item.record.binding.sha256 };
+        return ok(Object.freeze({ source: "immutable_mail_draft_revision" as const, version, approvedVersion: version,
+          execution, message: item.message, messageIdHeader: item.record.messageIdHeader }));
       });
     },
     beginGmailHttp(execution, session) {
@@ -228,7 +232,7 @@ export function createFakeAttemptAdapter(state: FakeAttemptState, hooks: {
         const item = scoped(request?.attemptId, actor); if (!item) return fail("not_found");
         if (item.record.status !== "unknown") return fail("state_conflict");
         if (!["confirmed_sent", "confirmed_not_sent"].includes(request.conclusion)) return fail("invalid_request");
-        // confirmed_not_sent -> failed 僅示範待確認候選映射；不是正式流程授權。
+        // 已確認 D-033 映射；仍只是離線 Fake，不代表 Neon CAS／鎖已完成。
         return change(item, { status: request.conclusion === "confirmed_sent" ? "sent" : "failed",
           resolution: { by: actor.id, at: state.at, conclusion: request.conclusion } });
       });
