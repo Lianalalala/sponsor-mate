@@ -4,6 +4,8 @@ import { STAGING_COLUMNS, CONFIRM_STATUSES } from "../washing/staging.ts";
 import { CONTACT_METHODS } from "../washing/contact.ts";
 import { MERGE_DECISIONS } from "../washing/duplicates.ts";
 
+export { VENDOR_COLUMNS, EVENT_COLUMNS, RECORD_COLUMNS } from "../washing/write-plan.ts";
+
 export const SHEET_NAMES = Object.freeze({
   vendors: "1. 廠商",
   events: "2. 活動",

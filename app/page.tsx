@@ -41,6 +41,12 @@ async function Entries({ searchParams }: { searchParams: PageProps<"/">["searchP
         <ConnectClub email={user.email} />
       ) : (
         <ul className="mt-6 space-y-3">
+          <li>
+            <Link href="/workspace" className="block rounded-xl border border-[#DDB9C0] bg-white px-4 py-3 hover:border-[#9B5263]">
+              <span className="font-medium">社團資料工作區</span>
+              <span className="mt-1 block text-sm text-[#85515E]">查看廠商、活動與往來紀錄，搜尋聯絡方式與合作進度</span>
+            </Link>
+          </li>
           {importAccessFor(user).allowed && (
             <li>
               <Link
