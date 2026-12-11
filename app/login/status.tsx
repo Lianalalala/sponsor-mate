@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import Link from "next/link";
+import { connection } from "next/server";
 
 import { isAuthConfigured } from "@/lib/auth";
 import { getCurrentUser } from "@/lib/current-member";
@@ -13,12 +14,17 @@ export default async function LoginStatus({
   searchParams: Promise<{ error?: string | string[] }>;
 }) {
   const { error } = await searchParams;
+  // 設定與身分只在實際請求判斷，不能將 build 時缺設定的結果留在靜態 shell。
+  await connection();
 
   if (!isAuthConfigured()) {
-    return <p className="mt-6">登入功能還沒設定完成，請聯絡專案開發者。</p>;
+    return <p className="mt-6" role="status">登入功能尚未設定完成，請聯絡專案開發者確認正式環境設定。（AUTH_NOT_CONFIGURED）</p>;
   }
 
-  const user = await getCurrentUser(await headers());
+  const requestHeaders = await headers();
+  let user;
+  try { user = await getCurrentUser(requestHeaders); }
+  catch { return <p className="mt-6" role="alert">暫時無法確認登入狀態，請稍後重新載入或聯絡專案開發者。（AUTH_SERVICE_UNAVAILABLE）</p>; }
 
   if (!user) {
     return (
@@ -28,7 +34,7 @@ export default async function LoginStatus({
             登入沒有完成，請再試一次。
           </p>
         )}
-        <SignInButton />
+        <SignInButton callbackURL="/start" />
       </div>
     );
   }
@@ -51,10 +57,10 @@ export default async function LoginStatus({
         已登入 {user.email}，角色是{ROLE_LABEL[user.role]}。
       </p>
       <Link
-        href="/"
+        href="/workspace"
         className="mt-4 inline-block rounded-md bg-[#0F5C73] px-5 py-2.5 font-medium text-white hover:bg-[#0B4A5D]"
       >
-        前往首頁
+        進入社團資料工作區
       </Link>
       <div className="mt-2">
         <SignOutButton />

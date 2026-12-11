@@ -66,6 +66,15 @@ describe("正式工作台資料讀取（注入既有 Session／SheetsConnection�
       assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "forbidden" });
     }
   });
+  it("讀取期間 Better Auth user ID 改變，即使 Email 與社團相同也丟棄快照", async () => {
+    const h = harness(); const original = h.deps.getCurrentUser; let calls = 0;
+    h.deps.getCurrentUser = async headers => {
+      const user = await original(headers);
+      return ++calls === 1 ? user : { ...user!, id: "different-auth-user" };
+    };
+    assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "forbidden" });
+    assert.equal(calls, 2);
+  });
   for (const status of ["needs_setup", "authorization_required", "database_error", "not_configured"] as const) {
     it(`${status} 不轉成空資料或零筆成功`, async () => {
       const h = harness(); h.deps.getConnection = async () => ({ status });
