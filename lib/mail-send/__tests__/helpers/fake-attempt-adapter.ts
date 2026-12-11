@@ -1,0 +1,190 @@
+// 測試專用：單一 process 的 Map／Promise 序列，沒有 Neon、SQL、HTTP 或 Gmail。
+import { serializeDraftVersion, verifyDraftVersion } from "../../../mail-storage/version-envelope.ts";
+import { parseInstant, toTaipeiDate } from "../../../rules/time.ts";
+import { checkAttemptReservation, checkStaleSendingRecovery } from "../../attempt-checks.ts";
+import type {
+  AttemptTransactionSnapshot, CurrentAttemptActor, CurrentAttemptMail, GmailNotSentEvidence,
+  GmailSentEvidence, MailSendAttempt, MailSendAttemptStore, RegisteredMailDispatch,
+  ReserveSendAttemptRequest, SendAttemptErrorCode, SendAttemptExecution, SendAttemptResult,
+  SendAttemptSession, SendUnknownCause,
+} from "../../attempts.ts";
+
+interface StoredAttempt {
+  record: MailSendAttempt;
+  message: RegisteredMailDispatch["message"];
+  executionId: string | null;
+}
+export interface FakeAttemptState {
+  at: string;
+  sessions: Map<string, { active: boolean; actor: CurrentAttemptActor }>;
+  mails: Map<string, CurrentAttemptMail>;
+  /** fixture 中其他既有寄件的權威占用數；不和 attempts 重複。不是正式計數 SQL。 */
+  otherQuota: Map<string, number>;
+  quotaComplete: boolean;
+  /** 獨立的可信驗證 fixture；只由測試後端提供，不從 markSendFailed 參數填入。 */
+  verifiedRejections: Map<string, {
+    attemptId: string; clubId: string; executionId: string; version: number;
+    httpStatus: number; conclusion: "confirmed_not_sent";
+  }>;
+  attempts: Map<string, StoredAttempt>;
+}
+export const fakeMailKey = (clubId: string, draftId: string) => JSON.stringify([clubId, draftId]);
+export const fakeQuotaKey = (clubId: string, date: string) => JSON.stringify([clubId, date]);
+const text = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+const fail = (code: SendAttemptErrorCode): SendAttemptResult<never> => Object.freeze({ ok: false, code });
+const ok = <T>(value: T): SendAttemptResult<T> => ({ ok: true, value });
+function frozen<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    Object.values(value).forEach(frozen); Object.freeze(value);
+  }
+  return value;
+}
+
+export function createFakeAttemptAdapter(state: FakeAttemptState): MailSendAttemptStore {
+  // 故意使用粗粒度序列模擬一筆交易。它不能證明 PostgreSQL 鎖、rollback 或跨程序持久化。
+  let tail: Promise<unknown> = Promise.resolve();
+  function atomic<T>(run: () => SendAttemptResult<T>): Promise<SendAttemptResult<T>> {
+    const next = tail.then(run).catch(() => fail("unavailable"));
+    tail = next; return next;
+  }
+  function actorFor(session: SendAttemptSession) {
+    const sessionState = text(session?.sessionId) ? state.sessions.get(session.sessionId) : null;
+    const actor = sessionState?.actor;
+    return sessionState?.active === true && actor && text(actor.id) && text(actor.clubId) &&
+      ["pr_lead", "member"].includes(actor.role) ? actor : null;
+  }
+  function used(clubId: string) {
+    const date = toTaipeiDate(state.at)!;
+    let count = state.otherQuota.get(fakeQuotaKey(clubId, date)) ?? 0;
+    for (const { record: a } of state.attempts.values()) {
+      if (a.binding.clubId !== clubId) continue;
+      // fixture 保守計入跨日未決；正式跨日／已寄日歸屬及歷史去重契約仍待 Liana 確認。
+      if (a.status === "sending" || a.status === "unknown" || (a.status === "sent" && a.quotaDate === date)) count++;
+    }
+    return count;
+  }
+  function snapshot(actor: CurrentAttemptActor, request: ReserveSendAttemptRequest): AttemptTransactionSnapshot {
+    const attempts = [...state.attempts.values()].map(a => a.record).filter(a => a.binding.clubId === actor.clubId);
+    return {
+      source: "locked_transaction", actor, mail: state.mails.get(fakeMailKey(actor.clubId, request.draftId)) ?? null,
+      now: state.at, quota: { date: toTaipeiDate(state.at)!, used: used(actor.clubId), complete: state.quotaComplete },
+      requestSeen: attempts.some(a => a.requestId === request.requestId),
+      draftInFlight: attempts.some(a => a.binding.draftId === request.draftId && ["sending", "unknown"].includes(a.status)),
+      draftAlreadySent: attempts.some(a => a.binding.draftId === request.draftId && a.status === "sent"),
+    };
+  }
+  function scoped(attemptId: string, actor: CurrentAttemptActor) {
+    const item = state.attempts.get(attemptId);
+    return item?.record.binding.clubId === actor.clubId ? item : null;
+  }
+  function view(item: StoredAttempt) { return frozen(structuredClone(item.record)); }
+  function change(item: StoredAttempt, values: Partial<MailSendAttempt>) {
+    item.record = { ...item.record, ...values, updatedAt: state.at, version: item.record.version + 1 };
+    return ok(view(item));
+  }
+  function executionItem(execution: SendAttemptExecution) {
+    const item = state.attempts.get(execution?.attemptId);
+    if (!item || item.record.binding.clubId !== execution.clubId) return null;
+    return item.executionId !== null && item.executionId === execution.executionId &&
+      item.record.version === execution.version && item.record.status === "sending" ? item : null;
+  }
+  function finish(execution: SendAttemptExecution, run: (item: StoredAttempt) => SendAttemptResult<MailSendAttempt>) {
+    return atomic(() => {
+      if (parseInstant(state.at) === null) return fail("unavailable");
+      const item = executionItem(execution);
+      return item ? run(item) : fail("state_conflict");
+    });
+  }
+
+  return {
+    reserveSendAttempt(request, session) {
+      return atomic(() => {
+        const actor = actorFor(session); if (!actor) return fail("access_denied");
+        const checked = checkAttemptReservation(request, snapshot(actor, request));
+        if (!checked.ok) return checked;
+        const current = state.mails.get(fakeMailKey(actor.clubId, request.draftId))!;
+        const encoded = serializeDraftVersion(current.draft); if (!encoded.ok) return fail("digest_mismatch");
+        const verified = verifyDraftVersion(encoded.value.bytes, current.currentVersion);
+        if (!verified.ok) return fail("digest_mismatch");
+        const id = `fixture-attempt-${state.attempts.size + 1}`;
+        const item: StoredAttempt = { message: verified.value.envelope.draft, executionId: null, record: {
+          id, binding: checked.value.binding, requestId: request.requestId, status: "sending",
+          createdAt: state.at, updatedAt: state.at, quotaDate: checked.value.quotaDate, version: 0,
+          messageIdHeader: `<${id}@sponsor.example.invalid>`, gmailMessageId: null, resolution: null,
+        } };
+        state.attempts.set(id, item); return ok(view(item));
+      });
+    },
+    readSendAttempt(request, session) {
+      return atomic(() => {
+        const actor = actorFor(session); if (!actor || actor.canReadAttempts !== true) return fail("access_denied");
+        const item = scoped(request?.attemptId, actor); return item ? ok(view(item)) : fail("not_found");
+      });
+    },
+    takeSendAttemptForDispatch(request, session) {
+      return atomic(() => {
+        const actor = actorFor(session); if (!actor) return fail("access_denied");
+        const item = scoped(request?.attemptId, actor); if (!item) return fail("not_found");
+        if (item.record.status !== "sending") return fail("state_conflict");
+        const age = checkStaleSendingRecovery(item.record, state.at);
+        if (age.ok) { change(item, { status: "unknown" }); return fail("state_conflict"); }
+        if (age.code !== "not_stale") return age;
+        if (item.executionId !== null) return fail("dispatch_claimed");
+        const reserveRequest = { requestId: item.record.requestId, draftId: item.record.binding.draftId,
+          expectedRevision: item.record.binding.draftRevision };
+        const current = snapshot(actor, reserveRequest);
+        const checked = checkAttemptReservation(reserveRequest, { ...current, requestSeen: false,
+          draftInFlight: false, quota: current.quota && { ...current.quota, used: current.quota.used - 1 } });
+        if (!checked.ok) return checked;
+        if (JSON.stringify(checked.value.binding) !== JSON.stringify(item.record.binding)) return fail("version_conflict");
+        item.executionId = `fixture-execution-${item.record.id}`;
+        item.record = { ...item.record, updatedAt: state.at, version: item.record.version + 1 };
+        const execution = frozen({ attemptId: item.record.id, clubId: actor.clubId,
+          executionId: item.executionId, version: item.record.version }) as SendAttemptExecution;
+        return ok(Object.freeze({ execution, message: item.message, messageIdHeader: item.record.messageIdHeader }));
+      });
+    },
+    markSendSent(execution: SendAttemptExecution, evidence: GmailSentEvidence) {
+      return finish(execution, item => evidence?.kind === "gmail_sent" && text(evidence.gmailMessageId)
+        ? change(item, { status: "sent", gmailMessageId: evidence.gmailMessageId }) : fail("evidence_invalid"));
+    },
+    markSendFailed(execution: SendAttemptExecution, evidence: GmailNotSentEvidence) {
+      return finish(execution, item => {
+        const proof = text(evidence?.rejectionEvidenceId) ? state.verifiedRejections.get(evidence.rejectionEvidenceId) : null;
+        if (evidence?.kind === "gmail_rejected" && Number.isInteger(evidence.httpStatus) &&
+          evidence.httpStatus >= 400 && evidence.httpStatus < 500 && proof?.conclusion === "confirmed_not_sent" &&
+          proof.httpStatus === evidence.httpStatus && proof.attemptId === item.record.id &&
+          proof.clubId === item.record.binding.clubId && proof.executionId === execution.executionId &&
+          proof.version === execution.version) return change(item, { status: "failed" });
+        // 4xx／自報旗標不是確定未寄出的證據；保留額度及防重複，不得自動重送。
+        change(item, { status: "unknown" });
+        return fail("evidence_invalid");
+      });
+    },
+    markSendUnknown(execution: SendAttemptExecution, cause: SendUnknownCause) {
+      return finish(execution, item => ["timeout", "network_error", "server_error", "interrupted"].includes(cause)
+        ? change(item, { status: "unknown" }) : fail("evidence_invalid"));
+    },
+    resolveUnknownAttempt(request, session) {
+      return atomic(() => {
+        const actor = actorFor(session); if (!actor || actor.role !== "pr_lead") return fail("access_denied");
+        if (parseInstant(state.at) === null) return fail("unavailable");
+        const item = scoped(request?.attemptId, actor); if (!item) return fail("not_found");
+        if (item.record.status !== "unknown") return fail("state_conflict");
+        if (!["confirmed_sent", "confirmed_not_sent"].includes(request.conclusion)) return fail("invalid_request");
+        // confirmed_not_sent -> failed 僅示範待確認候選映射；不是正式流程授權。
+        return change(item, { status: request.conclusion === "confirmed_sent" ? "sent" : "failed",
+          resolution: { by: actor.id, at: state.at, conclusion: request.conclusion } });
+      });
+    },
+    recoverStaleSendingAttempt(request, session) {
+      return atomic(() => {
+        const actor = actorFor(session); if (!actor || actor.role !== "pr_lead") return fail("access_denied");
+        const item = scoped(request?.attemptId, actor); if (!item) return fail("not_found");
+        const checked = checkStaleSendingRecovery(item.record, state.at);
+        if (!checked.ok) return checked;
+        return change(item, { status: "unknown" });
+      });
+    },
+  };
+}
