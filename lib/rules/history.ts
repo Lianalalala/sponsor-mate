@@ -37,7 +37,7 @@ function deduplicate(mails: readonly MailRecord[], issues: RuleIssue[]): MailRec
   return result;
 }
 
-/** 內部共用：只處理指定社團；每日額度不需依賴③是否完整。 */
+/** ④歷史檢查與估計，非正式額度權威；未決數與證據異常分開，不以個別未決暫停全社團。 */
 export function inspectClubMails(mails: readonly MailRecord[], clubId: string) {
   const issues: RuleIssue[] = [];
   if (!nonblank(clubId)) issues.push({ code: "invalid_scope", message: "缺少社團識別，無法確認統計範圍。" });

@@ -53,7 +53,7 @@ Fake 只在測試中使用；內部 Gmail HTTP Adapter 沒有公開寄送入口�
   同時匹配可信目前索引與核准索引的 clubId／draftId／revision／digest。
   approved_digest 指目前草稿 envelope 的 digest，不是 review_event 檔案的 digest。
 - 重用 `checkPreSend` 檢查最新參照、收件者、廠商、活動、附件及連結證據；保留 referenceRevision／vendorRevision 綁定。
-- 上述核心檢查不能替代完整 Preflight：交易 A 必須在 club 鎖內使用最新可信資料重新呼叫 `checkMailSendPreflight`，包括同社團完整歷史與未決暫停策略。
+- 上述核心檢查不能替代完整 Preflight：交易 A 必須在 club 鎖內使用最新可信資料重新呼叫 `checkMailSendPreflight`，額度只用同社團完整的 `mail_send_attempt` 快照。
 - 用可信交易時間計算 Asia/Taipei 日期，取得同社團完整 used，占用包含 sent、sending、unknown，
   failed 不冒充成功。完整性未知、計數負數／非整數或日期不符必須阻擋；達既有 DAILY_SEND_LIMIT=30 時拒絕。
 - 檢查 requestId 的冪等範圍、同封 sending／unknown 及已寄紀錄，再原子建立 sending 作業。
@@ -61,8 +61,9 @@ Fake 只在測試中使用；內部 Gmail HTTP Adapter 沒有公開寄送入口�
 - 部分唯一索引須涵蓋同社團同 draft 的 sending／unknown，不只同 revision；
   最後一個額度的兩個不同草稿也必須互斥。ID、Message-ID 與版本約束須由可信後端／資料庫保證。
 
-**待 Liana 確認：未決寄件是否維持現有 Preflight 的全社團暫停策略，或採用 D-033 的占額度規則。**
-定案前保留現有 Preflight 的全社團暫停，不自行放寬。交易契約的 used 計數不代表放寬 Preflight；
+**Liana 已確認：未決只阻擋同 clubId＋draftId，跨 revision 的 sending／unknown 維持部分唯一索引。**
+unknown 占每日額度；其他已核准草稿在剩餘額度內可繼續。額度不完整、不可信或已達30仍阻擋。
+可信 Attempt 快照是唯一正式額度來源，不能再加④而重複計算；
 正式服務不能跳過前置流程，或把 `checkAttemptReservation` 單獨當作送信授權。
 
 ## 狀態與結果契約
@@ -79,14 +80,15 @@ Fake 只在測試中使用；內部 Gmail HTTP Adapter 沒有公開寄送入口�
 | sending | 後端時間嚴格超過 createdAt 五分鐘 | unknown；只恢復可核對狀態，不釋放或重新 dispatch |
 | unknown，resolution=NULL | 原次已開始 Dispatch 的可信成功回應／API ID；原 executionId／executionVersion 一致、目前 resultVersion／CAS 未被其他結果取代 | sent；與唯一④ outbox 同一交易，不重新 Gmail |
 | unknown | 目前同社團公關長確認已寄出 | sent，保存 confirmed_sent／處理者／時間 |
-| unknown | 目前同社團公關長確認未寄出 | **待 Liana 確認**是否映射為 failed + confirmed_not_sent；定案前正式 Adapter 不得解除未決或開放重送 |
+| unknown | 目前同社團公關長確認未寄出 | failed＋resolution=confirmed_not_sent；釋放該作業額度，保留仍有效的核准；再次寄送必須新明確請求並重查所有條件，不自動重送 |
 | sent，未人工處理 | 同 execution／相同 API ID 的成功重放 | 讀回既有結果，不新增 outbox、不推進版本 |
 | 已人工處理 | 原次遲到成功 | resolution_conflict；不覆寫，持久化人工核對衝突事件 |
 | failed、其他 execution／版本或不同成功 ID | 舊／衝突結果回報 | state_conflict；不覆蓋既有結果 |
 
 其他轉移一律拒絕。sending／unknown 在同封信的所有 revision 間都會阻擋新作業。
 原始 executionVersion 不因恢復而更換；DAL 另外保存合法狀態轉移的 resultVersion。Worker 不得自行改版本來套用遲到結果。
-Fake 的 confirmed_not_sent → failed 及其測試只保留為待確認的候選映射，不能作為正式上線依據。
+confirmed_sent → sent＋resolution=confirmed_sent，不能偽造 Gmail API ID；人工結論後舊 worker 一律不可覆寫。
+Fake 驗證已確認的映射，不能作為正式 Neon CAS／交易／跨程序唯一性已完成的依據。
 
 GmailNotSentEvidence 的 rejectionEvidenceId 必須由可信內部 Adapter 取得，Store 獨立查驗相應的
 已驗證回應證據與 attemptId／clubId／executionId／version／httpStatus；kind、ID 或 verified 標籤不是認證。
@@ -109,11 +111,11 @@ GmailNotSentEvidence 的 rejectionEvidenceId 必須由可信內部 Adapter 取�
    跨午夜送達、跨日 sending／unknown 占用、人工核對後的日期歸屬及鎖定順序。
    不確定時須回 quota_unconfirmed。Fake 以登記日統計 sent、保守計入跨日未決，只是測試 fixture，
    不能據此宣稱正式跨日 SQL 規則已定案。
-3. **待決策：人工確認未寄出的 unknown 是否映射為 failed + confirmed_not_sent。**
+3. 人工 unknown 結論已定案；Liana 實作 failed／sent＋resolution、額度釋放與衝突事件的原子保存。
    並確認人工核對的可信依據、原 worker／Gmail 請求是否仍可能完成，以及如何避免遲到結果與新作業互撞。
    版本檢查只防舊回報覆蓋，不能證明原 Google 請求沒有副作用；本輪不發明自動解除或重試政策。
 4. 對已 sent 草稿改版再次寄送的產品語意尚未授權，本契約先拒絕；若要寄另一封，需先確認與新草稿的界線。
-   已有可信證據的 failed 只允許新的明確操作重新檢查，不回復舊 execution；人工未寄出後能否開放新請求仍受上述待決策限制。
+   已有可信證據的 failed（含人工 confirmed_not_sent）只允許新的明確請求重新檢查，不回復舊 execution、不自動寄送。
 5. Session／成員／D-034 開關的交易內重新檢查方式、作業可見範圍，以及可信 worker／批次恢復鑑權。
 6. 真 Gmail 錯誤分類、Message-ID 產生／是否保留、結果保存失敗與人工核對、D-032／④封存後續流程。
 

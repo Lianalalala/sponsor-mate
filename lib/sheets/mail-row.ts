@@ -48,6 +48,8 @@ export function mapSentMailRow(snapshot: SentMailSnapshot): readonly string[] {
     const v = snapshot.attachmentVersions[i];
     return !text(file.fileRef) || !text(file.version) || !v || v.clubId !== draft.clubId || v.draftId !== draft.id ||
       v.draftRevision !== draft.revision || v.fileRef !== file.fileRef || v.version !== file.version ||
+      !file.metadata || v.fileName !== file.metadata.fileName || v.contentType !== file.metadata.contentType ||
+      v.byteLength !== file.metadata.byteLength || v.sha256 !== file.metadata.sha256 ||
       !text(v.fileName) || /[\r\n]/.test(v.fileName) || !/^[a-f0-9]{64}$/.test(v.sha256);
   })) throw new MailRowError("invalid_metadata");
   // 欄名／順序的唯一來源是 MAIL_COLUMNS；Record 型別會在漏欄或改名時令 tsc 失敗。

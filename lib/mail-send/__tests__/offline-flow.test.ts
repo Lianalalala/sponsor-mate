@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { classifyInvitation, type MailRecord } from "../../rules/index.ts";
+import { classifyInvitation } from "../../rules/index.ts";
 import type { MailReview, ReviewDraft } from "../../mail-review/index.ts";
 import {
   createOfflineFlow, type OfflineFlowActor, type OfflineFlowDependencies, type OfflineMailContext,
@@ -257,11 +257,7 @@ describe("首次邀約離線整合（真核心、模擬身分／寄送／結果�
   it("每日額度已暫停時，即使核准與寄前檢核符合也不呼叫寄送器", async () => {
     const h = harness();
     await approve(h);
-    h.state.context.history = Array.from({ length: 30 }, (_, index): MailRecord => ({
-      id: `history-${index}`, clubId: "club-a", correspondenceId: "relation-a", eventId: "event-a",
-      direction: "寄出", kind: "首次邀約", status: "成功", sentAt: "2026-12-01T09:00:00+08:00",
-      gmailMessageId: `offline-history-${index}`,
-    }));
+    h.state.context.quota.used = 30;
     const result = await h.flow.simulate(request);
     assert.equal(result.status, "blocked");
     if (result.status === "blocked") assert.equal(result.reason, "quota");
@@ -300,14 +296,14 @@ describe("首次邀約離線整合（真核心、模擬身分／寄送／結果�
     assert.equal(h.state.sent.length, 0);
   });
 
-  it("共用 Preflight 拒絕未知或跨社團歷史，模擬寄送器零呼叫", async () => {
+  it("共用 Preflight 拒絕未知或跨社團 Attempt 額度，模擬寄送器零呼叫", async () => {
     for (const foreign of [false, true]) {
       const h = harness(); await approve(h);
-      if (foreign) h.state.context.historyScope.clubId = "club-b";
-      else h.state.context.historyScope.completeness = "unknown";
+      if (foreign) h.state.context.quota.clubId = "club-b";
+      else h.state.context.quota.complete = false;
       const result = await h.flow.simulate(request);
       assert.equal(result.status, "blocked");
-      if (result.status === "blocked") assert.equal(result.reason, "history_unconfirmed");
+      if (result.status === "blocked") assert.equal(result.reason, "quota_unconfirmed");
       assert.equal(h.state.claimCalls, 0);
       assert.equal(h.state.sent.length, 0);
     }

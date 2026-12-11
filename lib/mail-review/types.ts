@@ -1,10 +1,20 @@
-import type { StructuredDraft } from "../pre-send/types.ts";
+import type { AttachmentData, StructuredDraft } from "../pre-send/types.ts";
+
+/** 可信 immutable revision 的附件 manifest；不決定 bytes 存 Neon 或 Drive。 */
+export interface AttachmentMetadata {
+  readonly fileName: string;
+  readonly contentType: string;
+  readonly byteLength: number;
+  readonly sha256: string;
+}
 
 /** 由後端組裝的完整送審內容；revision 必須在每次修改時換成新版本。 */
 export interface ReviewDraft extends StructuredDraft {
   readonly clubId: string;
   readonly subject: string;
   readonly body: string;
+  /** 舊草稿可讀，但缺 metadata 的附件不能寄送；須補齊成新版本並重新逐封核准。 */
+  readonly attachments: readonly (AttachmentData & { readonly metadata?: AttachmentMetadata })[];
 }
 
 /**

@@ -38,7 +38,12 @@ const DRAFT_SHAPE = {
     id: nullableString, name: nullableString, date: nullableString,
     fields: (fields) => object(fields) && Object.values(fields).every(nullableString),
   }),
-  attachments: list((v) => matches(v, { fileRef: nullableString, version: nullableString })),
+  attachments: list((v) => matches(v, { fileRef: nullableString, version: nullableString }) || matches(v, {
+    fileRef: nullableString, version: nullableString,
+    metadata: (m) => matches(m, { fileName: identifier, contentType: identifier,
+      byteLength: (n) => Number.isSafeInteger(n) && (n as number) > 0,
+      sha256: (s) => string(s) && /^[a-f0-9]{64}$/.test(s) }),
+  })),
   links: list((v) => matches(v, { url: string, resourceVersion: nullableString })),
 } satisfies Shape<ReviewDraft>;
 const draft = (value: unknown): value is ReviewDraft => matches(value, DRAFT_SHAPE);

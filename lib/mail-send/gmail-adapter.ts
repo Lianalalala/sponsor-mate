@@ -61,7 +61,11 @@ export function createRegisteredGmailAdapter(deps: {
         if (!read.ok) throw new Error();
         const attempt = read.value, draft = dispatch.message;
         const encoded = serializeDraftVersion(draft);
+        const versionMatches = (version: typeof dispatch.version) => version && version.clubId === execution.clubId &&
+          version.draftId === attempt.binding.draftId && version.draftRevision === attempt.binding.draftRevision &&
+          version.sha256 === attempt.binding.sha256;
         if (attempt.id !== identity.attemptId || execution.attemptId !== attempt.id || attempt.status !== "sending" ||
+          dispatch.source !== "immutable_mail_draft_revision" || !versionMatches(dispatch.version) || !versionMatches(dispatch.approvedVersion) ||
           attempt.version !== execution.version || execution.clubId !== attempt.binding.clubId ||
           draft.clubId !== execution.clubId || draft.id !== attempt.binding.draftId ||
           draft.revision !== attempt.binding.draftRevision || !encoded.ok || encoded.value.sha256 !== attempt.binding.sha256 ||

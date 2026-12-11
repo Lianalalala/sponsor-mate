@@ -93,10 +93,10 @@ E01／E02 阻擋時模擬寄件器零呼叫，以及檢查到寄送之間資料�
 1. `drafts.generateDraft` 生成純文字，再以模擬可信資料組成完整 `ReviewDraft`。
 2. 分別呼叫 `mail-review.submitForReview`、`approveReview`；人工核准是獨立的模擬操作，
    不能因準備模擬寄送而自動核准。修改後重用 `reconcileReview`，將失效結果存回模擬儲存。
-3. 準備模擬寄送時，重新載入模擬操作者、目前草稿、審核、廠商、基準、證據及社團完整歷史。
+3. 準備模擬寄送時，重新載入模擬操作者、目前草稿、審核、廠商、基準、證據及可信 Attempt 額度快照。
    操作只採請求的 `draftId`，不把前端附帶的 actor、核准紀錄、權限或通過旗標當來源。
 4. 呼叫共用 `checkMailSendPreflight`，由它組合 `evaluateSendGuards`、`checkPreSend` 與
-   `evaluateDailyQuota`；只有 `prechecked` 才繼續保留模擬作業。
+   `evaluateAttemptQuota`；只有 `prechecked` 才繼續保留模擬作業。
 5. 只將本次重新核對、凍結的核准快照交給 spy 模擬寄送器，再記錄明確標示為模擬的結果。
 
 ### 模擬結果與重複請求
@@ -185,10 +185,12 @@ D-032 仍暫定；本輪不實作 Drive／④封存、Neon schema、正式寄送
 沒有新增 Neon 或 Gmail 實作；Fake Adapter 僅位於 `__tests__/helpers/`，正式程式不得匯入。
 完整信任邊界、狀態表、交易保證及 Liana 待確認事項見 [attempt-contract.md](./attempt-contract.md)。
 HTTP 4xx 不單獨構成 failed 證據；拒絕證據須由可信後端獨立查驗並綁定作業／execution／version，否則維持 unknown。
-未決寄件全社團暫停策略，以及人工未寄出是否映射為 failed + confirmed_not_sent，仍待 Liana 確認；
-定案前不放寬 Preflight，也不將 Fake 的候選人工處理映射當成正式重送授權。
+未決只阻擋同草稿，unknown占額度；人工未寄出映射為 failed＋confirmed_not_sent 已獲 Liana 確認；
+人工未寄出後只能以新的明確請求重新檢查；Fake 不代表正式 Store／CAS 已完成，也不構成自動重送授權。
 
 ## Gmail Adapter 與④回寫（PR #24 之後的獨立分支）
+
+最新已確認 D-033 規則、Worker kickoff／after() 接線、D-032 附件 manifest 與 Message-ID 真實驗收條件見 [WORKER-HANDOFF.md](./WORKER-HANDOFF.md)。
 
 上節「沒有 Gmail 實作」描述 PR #24 契約範圍；本分支另新增 `delivery.ts` 的 server-only 入口。
 `gmail-adapter.ts` 實作單次 Dispatch → MIME／附件驗證 → 一次 Gmail HTTP → 保存結果；

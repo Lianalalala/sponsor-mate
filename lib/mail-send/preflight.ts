@@ -1,8 +1,10 @@
 // 可信伺服器與離線測試共用的純檢查；不認證來源、不保留額度，也不寄信。
 import { checkPreSend, type PreSendInput } from "../pre-send/index.ts";
-import { evaluateDailyQuota, type MailRecord } from "../rules/index.ts";
+import type { MailRecord } from "../rules/index.ts";
+import { evaluateAttemptQuota, type AttemptQuotaSnapshot } from "../rules/daily-limit.ts";
 import { evaluateSendGuards, type SendGuardBinding, type SendGuardInput } from "./guards.ts";
 
+/** @deprecated 僅供歷史讀取 DTO；正式 Preflight 使用 quota，不再從④保留額度。 */
 export interface PreflightHistory {
   readonly clubId: string;
   /** loader 須讀取同社團完整歷史，不能拿單一草稿／活動的篩選結果宣告 complete。 */
@@ -14,7 +16,8 @@ export interface MailSendPreflightInput extends SendGuardInput {
   /** 後端完成 Session／成員驗證及社團資料載入後提供；不能接受 request body 自報。 */
   readonly source: "trusted_server" | "untrusted";
   readonly preSend: Omit<PreSendInput, "draft">;
-  readonly history: PreflightHistory;
+  /** 由可信 Neon Store 取得；④不能與此快照重複計入。 */
+  readonly quota: AttemptQuotaSnapshot | null;
   readonly now: string;
 }
 
@@ -26,7 +29,7 @@ export interface MailSendPreflightBinding extends SendGuardBinding {
 
 export type MailSendPreflightReason =
   | "invalid_input" | "untrusted_source" | "guards" | "pre_send"
-  | "history_unconfirmed" | "quota" | "dependency_or_check_failed";
+  | "quota_unconfirmed" | "quota" | "dependency_or_check_failed";
 
 export type MailSendPreflightResult =
   | { readonly status: "blocked"; readonly scope: "before_atomic_reservation"; readonly reason: MailSendPreflightReason }
@@ -41,7 +44,7 @@ const blocked = (reason: MailSendPreflightReason): MailSendPreflightResult =>
 
 /**
  * 每次準備寄送都以最新可信資料重新呼叫。只組合既有 E01／E02、寄前檢核及額度規則。
- * source／completeness 是伺服器依賴契約，不是來源認證；本函式不能作為公開 API 或授權邊界。
+ * source／quota.complete 是伺服器依賴契約，不是來源認證；本函式不能作為公開 API 或授權邊界。
  * 呼叫端另須保存 reconcileReview 的失效結果；這裡不寫入或回傳審核快照。
  * prechecked 不是寄送許可。Neon 交易仍須重查版本／核准、E01／E02、占額度及登記作業；
  * 本結果不得直接傳給 Gmail adapter，也不能取代寄送中的重入與 unknown 阻擋。
@@ -58,14 +61,9 @@ export function checkMailSendPreflight(input: MailSendPreflightInput): MailSendP
       return blocked("pre_send");
     }
 
-    const history = input.history;
-    if (!record(history) || history.clubId !== guards.binding.clubId || history.completeness !== "complete" ||
-      !Array.isArray(history.records) || !Array.from(history.records).every((mail) =>
-        record(mail) && mail.clubId === guards.binding.clubId)) {
-      return blocked("history_unconfirmed");
-    }
-    const quota = evaluateDailyQuota({ clubId: guards.binding.clubId, mails: history.records, now: input.now });
-    if (quota.shouldPause) return blocked("quota");
+    const quota = evaluateAttemptQuota({ clubId: guards.binding.clubId, now: input.now, quota: input.quota });
+    if (quota.status === "unconfirmed") return blocked("quota_unconfirmed");
+    if (quota.status === "full") return blocked("quota");
 
     return Object.freeze({
       status: "prechecked", scope,

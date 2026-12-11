@@ -525,16 +525,17 @@ describe("每社團每日 30 封", () => {
     assert.equal(quota(records, "2026-11-13T00:01:00+08:00").sentToday, 1);
     assert.equal(quota(records, "2026-11-13T00:01:00+08:00").remaining, 29);
   });
-  it("29 封成功加 1 封待確認：帳面還有 1，但必須暫停", () => {
+  it("29 封成功加 1 封待確認：未決占額度，已滿30須暫停", () => {
     const result = quota([...todayMails(29), mail("unknown", { status: "待確認", sentAt: null, gmailMessageId: null })]);
     assert.equal(result.sentToday, 29);
-    assert.equal(result.remaining, 1);
+    assert.equal(result.remaining, 0);
     assert.equal(result.unresolvedCount, 1);
     assert.equal(result.shouldPause, true);
     assert.equal(result.requiresReconciliation, true);
   });
-  it("昨天留下的未決寄件不會因換日而解除阻擋", () => {
-    assert.equal(quota([mail("old-pending", { status: "寄送中", gmailMessageId: null })]).shouldPause, true);
+  it("昨天未決仍須核對並占用估計額度，但不暫停其他草稿", () => {
+    const result = quota([mail("old-pending", { status: "寄送中", gmailMessageId: null })]);
+    assert.equal(result.shouldPause, false); assert.equal(result.used, 1); assert.equal(result.requiresReconciliation, true);
   });
   it("失敗、草稿與收到的回覆不消耗成功額度", () => {
     const records = [mail("failed", { status: "失敗", gmailMessageId: null }),

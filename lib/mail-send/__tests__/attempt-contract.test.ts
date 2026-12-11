@@ -86,7 +86,7 @@ describe("D-033 離線作業契約：記憶體 Fake，不是 Neon E2E", () => {
     const h = harness();
     const preflight = checkMailSendPreflight({ source: "trusted_server", actor: h.member.actor,
       draft: h.mail.draft, review: h.mail.review, vendor: h.mail.vendor, preSend: h.mail.preSend,
-      history: { clubId: "club-a", completeness: "complete", records: [] }, now: NOW });
+      quota: { source: "mail_send_attempt", clubId: "club-a", date: "2026-12-10", used: 0, complete: true }, now: NOW });
     assert.equal(preflight.status, "prechecked"); h.mail.vendor!.stopContact.value = true;
     denied(await h.store.reserveSendAttempt(Object.assign({}, request, { prechecked: preflight }), session), "guards");
     assert.equal(h.state.attempts.size, 0);
@@ -141,13 +141,13 @@ describe("D-033 離線作業契約：記憶體 Fake，不是 Neon E2E", () => {
   it("交易快照來源、計數或日期不明時 fail closed，原始例外不外洩", () => {
     const h = harness();
     const snapshot: AttemptTransactionSnapshot = { source: "locked_transaction", actor: h.member.actor, mail: h.mail,
-      quota: { date: "2026-12-10", used: 0, complete: true }, requestSeen: false,
+      quota: { source: "mail_send_attempt", clubId: "club-a", date: "2026-12-10", used: 0, complete: true }, requestSeen: false,
       draftInFlight: false, draftAlreadySent: false, now: NOW };
     denied(checkAttemptReservation(request, { ...snapshot, source: "untrusted" } as unknown as AttemptTransactionSnapshot), "unavailable");
     for (const used of [-1, NaN, 0.5]) {
-      denied(checkAttemptReservation(request, { ...snapshot, quota: { date: "2026-12-10", used, complete: true } }), "quota_unconfirmed");
+      denied(checkAttemptReservation(request, { ...snapshot, quota: { ...snapshot.quota!, used } }), "quota_unconfirmed");
     }
-    denied(checkAttemptReservation(request, { ...snapshot, quota: { date: "2026-12-09", used: 0, complete: true } }), "quota_unconfirmed");
+    denied(checkAttemptReservation(request, { ...snapshot, quota: { ...snapshot.quota!, date: "2026-12-09" } }), "quota_unconfirmed");
     Object.defineProperty(h.mail, "preSend", { get() { throw new Error("fixture private body"); } });
     assert.deepEqual(checkAttemptReservation(request, snapshot), { ok: false, code: "unavailable" });
   });
