@@ -2,9 +2,10 @@
 import { serializeDraftVersion, verifyDraftVersion } from "../../../mail-storage/version-envelope.ts";
 import { parseInstant, toTaipeiDate } from "../../../rules/time.ts";
 import { checkAttemptReservation, checkStaleSendingRecovery } from "../../attempt-checks.ts";
+import { checkGmailSentTransition, verifyPreDispatchNotSentEvidence } from "../../result-checks.ts";
 import type {
   AttemptTransactionSnapshot, CurrentAttemptActor, CurrentAttemptMail, GmailNotSentEvidence,
-  GmailSentEvidence, MailSendAttempt, MailSendAttemptStore, RegisteredMailDispatch,
+  GmailSentEvidence, MailSendAttempt, MailSendAttemptStore, PersistedSendDispatch, RegisteredMailDispatch,
   ReserveSendAttemptRequest, SendAttemptErrorCode, SendAttemptExecution, SendAttemptResult,
   SendAttemptSession, SendUnknownCause,
 } from "../../attempts.ts";
@@ -13,6 +14,7 @@ interface StoredAttempt {
   record: MailSendAttempt;
   message: RegisteredMailDispatch["message"];
   executionId: string | null;
+  dispatch: PersistedSendDispatch | null;
 }
 export interface FakeAttemptState {
   at: string;
@@ -27,6 +29,8 @@ export interface FakeAttemptState {
     httpStatus: number; conclusion: "confirmed_not_sent";
   }>;
   attempts: Map<string, StoredAttempt>;
+  inTransaction?: boolean;
+  conflicts?: { attemptId: string; executionId: string; gmailMessageId: string; code: string }[];
 }
 export const fakeMailKey = (clubId: string, draftId: string) => JSON.stringify([clubId, draftId]);
 export const fakeQuotaKey = (clubId: string, date: string) => JSON.stringify([clubId, date]);
@@ -40,11 +44,17 @@ function frozen<T>(value: T): T {
   return value;
 }
 
-export function createFakeAttemptAdapter(state: FakeAttemptState): MailSendAttemptStore {
+export function createFakeAttemptAdapter(state: FakeAttemptState, hooks: {
+  /** 同一同步 Fake transaction；準備失敗必須在任何 mutation 前拋錯。不是 PostgreSQL rollback 證明。 */
+  onSent?(attempt: MailSendAttempt, execution: SendAttemptExecution, evidence: GmailSentEvidence, dispatch: PersistedSendDispatch): void;
+} = {}): MailSendAttemptStore {
   // 故意使用粗粒度序列模擬一筆交易。它不能證明 PostgreSQL 鎖、rollback 或跨程序持久化。
   let tail: Promise<unknown> = Promise.resolve();
   function atomic<T>(run: () => SendAttemptResult<T>): Promise<SendAttemptResult<T>> {
-    const next = tail.then(run).catch(() => fail("unavailable"));
+    const next = tail.then(() => {
+      state.inTransaction = true;
+      try { return run(); } finally { state.inTransaction = false; }
+    }).catch(() => fail("unavailable"));
     tail = next; return next;
   }
   function actorFor(session: SendAttemptSession) {
@@ -80,6 +90,7 @@ export function createFakeAttemptAdapter(state: FakeAttemptState): MailSendAttem
   function view(item: StoredAttempt) { return frozen(structuredClone(item.record)); }
   function change(item: StoredAttempt, values: Partial<MailSendAttempt>) {
     item.record = { ...item.record, ...values, updatedAt: state.at, version: item.record.version + 1 };
+    if (item.dispatch && item.record.resolution === null) item.dispatch = { ...item.dispatch, resultVersion: item.record.version };
     return ok(view(item));
   }
   function executionItem(execution: SendAttemptExecution) {
@@ -107,7 +118,7 @@ export function createFakeAttemptAdapter(state: FakeAttemptState): MailSendAttem
         const verified = verifyDraftVersion(encoded.value.bytes, current.currentVersion);
         if (!verified.ok) return fail("digest_mismatch");
         const id = `fixture-attempt-${state.attempts.size + 1}`;
-        const item: StoredAttempt = { message: verified.value.envelope.draft, executionId: null, record: {
+        const item: StoredAttempt = { message: verified.value.envelope.draft, executionId: null, dispatch: null, record: {
           id, binding: checked.value.binding, requestId: request.requestId, status: "sending",
           createdAt: state.at, updatedAt: state.at, quotaDate: checked.value.quotaDate, version: 0,
           messageIdHeader: `<${id}@sponsor.example.invalid>`, gmailMessageId: null, resolution: null,
@@ -141,17 +152,62 @@ export function createFakeAttemptAdapter(state: FakeAttemptState): MailSendAttem
         item.record = { ...item.record, updatedAt: state.at, version: item.record.version + 1 };
         const execution = frozen({ attemptId: item.record.id, clubId: actor.clubId,
           executionId: item.executionId, version: item.record.version }) as SendAttemptExecution;
+        item.dispatch = { executionId: execution.executionId, executionVersion: execution.version,
+          httpStarted: false, resultVersion: item.record.version };
         return ok(Object.freeze({ execution, message: item.message, messageIdHeader: item.record.messageIdHeader }));
       });
     },
+    beginGmailHttp(execution, session) {
+      return atomic(() => {
+        const item = executionItem(execution), actor = actorFor(session);
+        if (!item || !item.dispatch || item.dispatch.httpStarted) return fail("state_conflict");
+        if (!actor || actor.clubId !== execution.clubId || actor.id !== item.record.binding.actorId) return fail("access_denied");
+        const stale = checkStaleSendingRecovery(item.record, state.at);
+        if (stale.ok) { change(item, { status: "unknown" }); return fail("state_conflict"); }
+        if (stale.code !== "not_stale") return stale;
+        const request = { requestId: item.record.requestId, draftId: item.record.binding.draftId, expectedRevision: item.record.binding.draftRevision };
+        const current = snapshot(actor, request);
+        const checked = checkAttemptReservation(request, { ...current, requestSeen: false, draftInFlight: false,
+          quota: current.quota && { ...current.quota, used: current.quota.used - 1 } });
+        if (!checked.ok) return checked;
+        if (JSON.stringify(checked.value.binding) !== JSON.stringify(item.record.binding)) return fail("version_conflict");
+        item.dispatch = { ...item.dispatch, httpStarted: true };
+        return ok(null);
+      });
+    },
+    markSendPreDispatchFailed(execution, evidence) {
+      return finish(execution, item => {
+        if (!item.dispatch || item.dispatch.httpStarted || !verifyPreDispatchNotSentEvidence(execution, evidence)) {
+          change(item, { status: "unknown" }); return fail("evidence_invalid");
+        }
+        return change(item, { status: "failed" });
+      });
+    },
     markSendSent(execution: SendAttemptExecution, evidence: GmailSentEvidence) {
-      return finish(execution, item => evidence?.kind === "gmail_sent" && text(evidence.gmailMessageId)
-        ? change(item, { status: "sent", gmailMessageId: evidence.gmailMessageId }) : fail("evidence_invalid"));
+      return atomic(() => {
+        if (parseInstant(state.at) === null) return fail("unavailable");
+        const item = state.attempts.get(execution?.attemptId);
+        if (!item) return fail("state_conflict");
+        const checked = checkGmailSentTransition(item.record, item.dispatch, execution, evidence);
+        if (!checked.ok) {
+          if (checked.code === "resolution_conflict") (state.conflicts ??= []).push({
+            attemptId: execution.attemptId, executionId: execution.executionId, gmailMessageId: evidence.gmailMessageId, code: checked.code,
+          });
+          return checked;
+        }
+        if (checked.value === "already_sent") return ok(view(item));
+        const candidate = { ...item.record, status: "sent" as const, gmailMessageId: evidence.gmailMessageId,
+          updatedAt: state.at, version: item.record.version + 1 };
+        const dispatch = { ...item.dispatch!, resultVersion: candidate.version };
+        hooks.onSent?.(candidate, execution, evidence, dispatch);
+        item.record = candidate; item.dispatch = dispatch;
+        return ok(view(item));
+      });
     },
     markSendFailed(execution: SendAttemptExecution, evidence: GmailNotSentEvidence) {
       return finish(execution, item => {
         const proof = text(evidence?.rejectionEvidenceId) ? state.verifiedRejections.get(evidence.rejectionEvidenceId) : null;
-        if (evidence?.kind === "gmail_rejected" && Number.isInteger(evidence.httpStatus) &&
+        if (item.dispatch?.httpStarted === true && evidence?.kind === "gmail_rejected" && Number.isInteger(evidence.httpStatus) &&
           evidence.httpStatus >= 400 && evidence.httpStatus < 500 && proof?.conclusion === "confirmed_not_sent" &&
           proof.httpStatus === evidence.httpStatus && proof.attemptId === item.record.id &&
           proof.clubId === item.record.binding.clubId && proof.executionId === execution.executionId &&

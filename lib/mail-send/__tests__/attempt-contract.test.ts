@@ -54,7 +54,9 @@ function denied<T>(result: SendAttemptResult<T>, code?: SendAttemptErrorCode) {
 async function reserved(h: Harness) { return value(await h.store.reserveSendAttempt(request, session)); }
 async function dispatched(h: Harness) {
   const attempt = await reserved(h);
-  return { attempt, dispatch: value(await h.store.takeSendAttemptForDispatch({ attemptId: attempt.id }, session)) };
+  const dispatch = value(await h.store.takeSendAttemptForDispatch({ attemptId: attempt.id }, session));
+  value(await h.store.beginGmailHttp(dispatch.execution, session));
+  return { attempt, dispatch };
 }
 function addSecondDraft(h: Harness) { h.state.mails.set(fakeMailKey("club-a", "draft-second"), currentMail("draft-second")); }
 
@@ -206,7 +208,7 @@ describe("D-033 離線作業契約：記憶體 Fake，不是 Neon E2E", () => {
     const h = harness(); const { dispatch } = await dispatched(h);
     const sent = value(await h.store.markSendSent(dispatch.execution, { kind: "gmail_sent", gmailMessageId: "fixture-gmail-id" }));
     assert.equal(sent.status, "sent"); assert.equal(sent.gmailMessageId, "fixture-gmail-id");
-    denied(await h.store.markSendSent(dispatch.execution, { kind: "gmail_sent", gmailMessageId: "fixture-gmail-id" }), "state_conflict");
+    assert.equal(value(await h.store.markSendSent(dispatch.execution, { kind: "gmail_sent", gmailMessageId: "fixture-gmail-id" })).gmailMessageId, "fixture-gmail-id");
     denied(await h.store.reserveSendAttempt({ ...request, requestId: "request-2" }, session), "already_sent");
     const resultText = JSON.stringify(sent);
     assert.equal(resultText.includes(h.mail.draft.to[0]), false); assert.equal(resultText.includes(h.mail.draft.body), false);
@@ -261,7 +263,7 @@ describe("D-033 離線作業契約：記憶體 Fake，不是 Neon E2E", () => {
       assert.equal(resolved.status, conclusion === "confirmed_sent" ? "sent" : "failed");
       assert.deepEqual(resolved.resolution, { by: "fixture-lead-a", at: h.state.at, conclusion });
       denied(await h.store.resolveUnknownAttempt({ attemptId: attempt.id, conclusion }, leadSession), "state_conflict");
-      denied(await h.store.markSendSent(dispatch.execution, { kind: "gmail_sent", gmailMessageId: "late-response" }), "state_conflict");
+      denied(await h.store.markSendSent(dispatch.execution, { kind: "gmail_sent", gmailMessageId: "late-response" }), "resolution_conflict");
       assert.equal(h.state.attempts.size, 1);
       if (conclusion === "confirmed_not_sent") value(await h.store.reserveSendAttempt({ ...request, requestId: "manual-request-2" }, session));
     });
@@ -283,12 +285,12 @@ describe("D-033 離線作業契約：記憶體 Fake，不是 Neon E2E", () => {
     assert.equal(value(await h.store.readSendAttempt({ attemptId: attempt.id }, session)).status, "unknown");
   });
 
-  it("已領取的作業超時恢復後，舊 worker 不得覆寫 unknown 或重取封包", async () => {
+  it("已開始的原次 Dispatch 超時恢復後可保存遲到成功，仍不能重取封包", async () => {
     const h = harness(); const { attempt, dispatch } = await dispatched(h); h.state.at = "2026-12-10T14:05:01+08:00";
     value(await h.store.recoverStaleSendingAttempt({ attemptId: attempt.id }, leadSession));
-    denied(await h.store.markSendSent(dispatch.execution, { kind: "gmail_sent", gmailMessageId: "late-result" }), "state_conflict");
+    assert.equal(value(await h.store.markSendSent(dispatch.execution, { kind: "gmail_sent", gmailMessageId: "late-result" })).status, "sent");
     denied(await h.store.takeSendAttemptForDispatch({ attemptId: attempt.id }, session), "state_conflict");
-    assert.equal(value(await h.store.readSendAttempt({ attemptId: attempt.id }, session)).status, "unknown");
+    assert.equal(value(await h.store.readSendAttempt({ attemptId: attempt.id }, session)).status, "sent");
   });
 
   it("跨社團不能讀取、領取、恢復或回報其他社團作業", async () => {

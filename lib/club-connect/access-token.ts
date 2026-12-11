@@ -52,6 +52,13 @@ export class ClubTokenError extends Error {
   }
 }
 
+// 只有本 Provider 真正收到 Google invalid_grant 的錯誤才有此來源記號。
+// 已保存的 revoked、任意 new ClubTokenError、字串或 JSON 都不能冒充該回應。
+const invalidGrantFailures = new WeakMap<object, string>();
+export function isInvalidGrantTokenFailure(error: unknown, clubId: string): boolean {
+  return error instanceof ClubTokenError && invalidGrantFailures.get(error) === clubId;
+}
+
 // ───────────────────────── 資料庫 ─────────────────────────
 
 export interface StoredConnection {
@@ -159,7 +166,9 @@ export function createClubTokenProvider(deps: ClubTokenDeps): ClubTokenProvider 
       if (result.reason === "revoked") {
         // 沒用的 token 不留在資料庫（D-027）。沒改到代表同時有新授權寫進來，一樣回報這次失效
         await deps.store.markRevoked(clubId, encrypted, new Date(deps.now()));
-        throw new ClubTokenError("revoked");
+        const failure = new ClubTokenError("revoked");
+        invalidGrantFailures.set(failure, clubId);
+        throw failure;
       }
       if (result.reason === "missing_scopes") throw new ClubTokenError("missing_scopes");
       throw new ClubTokenError("temporary_failure");

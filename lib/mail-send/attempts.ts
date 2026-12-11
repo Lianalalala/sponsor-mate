@@ -79,7 +79,7 @@ export interface MailSendAttempt {
 export type SendAttemptErrorCode = "invalid_request" | "access_denied" | "not_found" |
   "version_conflict" | "guards" | "pre_send" | "digest_mismatch" | "quota_unconfirmed" |
   "quota_full" | "duplicate_request" | "attempt_pending" | "already_sent" |
-  "state_conflict" | "dispatch_claimed" | "not_stale" | "evidence_invalid" | "unavailable";
+  "state_conflict" | "dispatch_claimed" | "not_stale" | "evidence_invalid" | "resolution_conflict" | "unavailable";
 export type SendAttemptResult<T> = { readonly ok: true; readonly value: T } |
   { readonly ok: false; readonly code: SendAttemptErrorCode };
 
@@ -91,6 +91,21 @@ export interface SendAttemptExecution {
   readonly clubId: string;
   readonly executionId: string;
   readonly version: number;
+}
+/** DAL 保存的不可變 Dispatch 身分及可接收結果的目前版本；不能由 worker 自報。 */
+export interface PersistedSendDispatch {
+  readonly executionId: string;
+  readonly executionVersion: number;
+  readonly httpStarted: boolean;
+  /** 只由同次 sending／unknown／sent 的合法條件更新維護；人工結論另查 resolution。 */
+  readonly resultVersion: number;
+}
+declare const preDispatchBrand: unique symbol;
+/** 不可 JSON／structuredClone 重建的 live 後端證據；Store 先驗證再保存固定原因與綁定。 */
+export interface PreDispatchNotSentEvidence {
+  readonly [preDispatchBrand]: true;
+  readonly kind: "pre_dispatch_not_sent";
+  readonly reason: "oauth_invalid_grant";
 }
 export interface RegisteredMailDispatch {
   readonly execution: SendAttemptExecution;
@@ -125,7 +140,15 @@ export interface MailSendAttemptStore {
   readSendAttempt(request: SendAttemptRequest, session: SendAttemptSession): Promise<SendAttemptResult<MailSendAttempt>>;
   /** 原子單次領取，重查 Session／權限／綁定與五分鐘時限；超時只轉 unknown，重複領取阻擋。 */
   takeSendAttemptForDispatch(request: SendAttemptRequest, session: SendAttemptSession): Promise<SendAttemptResult<RegisteredMailDispatch>>;
-  /** 以下三個結果方法僅供可信 worker 回報，須核對 execution、社團、作業版本及 sending 狀態。 */
+  /** HTTP 前原子消耗一次開始權；鎖內重核權限、execution、版本與五分鐘時限，commit 不明不得 HTTP。 */
+  beginGmailHttp(execution: SendAttemptExecution, session: SendAttemptSession): Promise<SendAttemptResult<null>>;
+  /** 獨立驗證 live invalid_grant 證據及同次 execution，且 httpStarted=false；原子保存 failed，不偽造 Gmail 4xx。 */
+  markSendPreDispatchFailed(execution: SendAttemptExecution, evidence: PreDispatchNotSentEvidence): Promise<SendAttemptResult<MailSendAttempt>>;
+  /**
+   * 交易B：sending→sent 或 resolution=NULL 的 unknown→sent，原子建立唯一④outbox。
+   * 原 executionId／executionVersion 必須一致，核對合法恢復後的 resultVersion 作 CAS；不得只取消 version 檢查。
+   * 人工結論不得覆寫，保存衝突事件並回 resolution_conflict。相同 API ID 重放不得新增 outbox。
+   */
   markSendSent(execution: SendAttemptExecution, evidence: GmailSentEvidence): Promise<SendAttemptResult<MailSendAttempt>>;
   /** 獨立重查拒絕證據；有效 execution 的證據不足時轉 unknown 並回 evidence_invalid，不重試。 */
   markSendFailed(execution: SendAttemptExecution, evidence: GmailNotSentEvidence): Promise<SendAttemptResult<MailSendAttempt>>;

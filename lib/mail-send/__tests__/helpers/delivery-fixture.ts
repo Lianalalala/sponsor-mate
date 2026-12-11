@@ -51,19 +51,17 @@ export function deliveryHarness() {
       [deliverySession.sessionId, { active: true, actor: actor("club-a") }],
       [deliveryForeignSession.sessionId, { active: true, actor: actor("club-b") }],
     ]), mails: new Map([[fakeMailKey("club-a", "draft-a"), mail], [fakeMailKey("club-b", "draft-b"), foreignMail]]) };
-  const attemptStore = createFakeAttemptAdapter(state);
   const jobs = new Map<string, Job>();
-  const controls = { failBeforeSent: false, failAfterSent: false, failFinish: false, failAfterBegin: false, denyBegin: false };
-  const store: MailDeliveryStore = { ...attemptStore,
-    async markSendSent(execution, evidence) {
-      if (controls.failBeforeSent) throw new Error("fixture private save failure");
-      const result = await attemptStore.markSendSent(execution, evidence);
-      if (result.ok) {
+  const controls = { failBeforeSent: false, failDuringOutbox: false, failAfterSent: false, failFinish: false, failAfterBegin: false, denyBegin: false };
+  const attemptStore = createFakeAttemptAdapter(state, {
+    onSent(candidate, execution, evidence, dispatch) {
+        assert.equal(state.inTransaction, true);
+        const result = { value: candidate };
         const immutableDraft = state.attempts.get(execution.attemptId)!.message;
         const original = state.mails.get(fakeMailKey(execution.clubId, immutableDraft.id))!;
         assert.ok(original.review?.status === "approved");
-        // Fake 的同步 Map 操作沒有 SQL／rollback；正式版本必須與 markSendSent 同交易。
-        const snapshot: SentMailSnapshot = structuredClone({ source: "persisted_sent", attempt: result.value, execution,
+        // 與 sent 同一同步 Fake transaction；任何準備失敗都在 Map／attempt mutation 前。
+        const snapshot: SentMailSnapshot = structuredClone({ source: "persisted_sent", attempt: result.value, execution, dispatch,
           evidence, sentAt: state.at, mailId: `fixture-mail-${result.value.id}`, draft: immutableDraft, review: original.review,
           relation: { clubId: execution.clubId, recordId: "fixture-record-a", vendorId: immutableDraft.vendor.id!, eventId: immutableDraft.event.id! },
           contentVersion: { ...original.currentVersion, reference: "fixture-controlled-version-ref" },
@@ -71,9 +69,16 @@ export function deliveryHarness() {
             draftRevision: immutableDraft.revision, fileRef: f.fileRef!, version: f.version!, fileName: "虛構企劃書.pdf", sha256: fixtureHash })),
           kind: "首次邀約", summary: "虛構合作邀約摘要", createdBy: "fixture-author", createdAt: "2026-12-11T10:00:00+08:00",
           updatedBy: result.value.binding.actorId, updatedAt: state.at });
+        if (controls.failDuringOutbox) throw new Error("fixture outbox preparation failure");
+        assert.equal(jobs.has(result.value.id), false);
         jobs.set(result.value.id, { snapshot, sheet: { clubId: execution.clubId, spreadsheetId: `fixture-sheet-${execution.clubId}` },
           version: 0, started: false, digest: null, claim: null, outcome: { status: "pending" } });
-      }
+    },
+  });
+  const store: MailDeliveryStore = { ...attemptStore,
+    async markSendSent(execution, evidence) {
+      if (controls.failBeforeSent) throw new Error("fixture private save failure");
+      const result = await attemptStore.markSendSent(execution, evidence);
       if (controls.failAfterSent) throw new Error("fixture private commit response failure");
       return result;
     },
@@ -115,14 +120,20 @@ export function deliveryHarness() {
   };
   const tokenCalls: string[] = [];
   const tokenProvider = { async getAccessToken(clubId: string) { tokenCalls.push(clubId); return `fixture-token-${clubId}`; } };
+  const getAccessToken = (clubId: string) => tokenProvider.getAccessToken(clubId);
+  const sheetBindings = new Map<string, string | null>([["club-a", "fixture-sheet-club-a"], ["club-b", "fixture-sheet-club-b"]]);
+  const getSpreadsheetId = async (clubId: string) => sheetBindings.get(clubId) ?? null;
   const gmailRequests: { url: string; init?: RequestInit }[] = [];
   const gmail = { respond: async (): Promise<Response> => Response.json({ id: "fixture-api-message-id" }) };
-  const fetcher: typeof fetch = async (url, init) => { gmailRequests.push({ url: String(url), init }); return gmail.respond(); };
+  const fetcher: typeof fetch = async (url, init) => {
+    assert.notEqual(state.inTransaction, true, "Gmail 不可在 Fake DB transaction 中呼叫");
+    gmailRequests.push({ url: String(url), init }); return gmail.respond();
+  };
   const attachments = { async loadVersion(request: import("../../mime.ts").AttachmentVersionRequest) {
     return { ...request, fileName: "虛構企劃書.pdf", contentType: "application/pdf", sha256: fixtureHash, bytes: fixtureBytes };
   } };
   const senderSource = { async loadSender(clubId: string) { return { clubId, email: `sender-${clubId}@example.invalid` }; } };
-  const deps = { store, tokenProvider, senderSource, attachments, fetcher };
+  const deps = { store, getAccessToken, senderSource, attachments, fetcher };
   const adapter = createRegisteredGmailAdapter(deps);
   const table: import("../../../sheets/transport.ts").SheetCell[][] = [[...MAIL_COLUMNS], MAIL_COLUMNS.map(() => "fixture note")];
   const recordsTable: import("../../../sheets/transport.ts").SheetCell[][] = [[...RECORD_COLUMNS], RECORD_COLUMNS.map(() => "fixture note"),
@@ -148,7 +159,7 @@ export function deliveryHarness() {
       },
     };
   };
-  const worker = createMailWritebackWorker({ store: writebackStore, tokenProvider, makeTransport });
+  const worker = createMailWritebackWorker({ store: writebackStore, getAccessToken, getSpreadsheetId, makeTransport });
   const expireClaim = (attemptId: string) => { const job = jobs.get(attemptId)!; job.claim = null; job.version++; };
   async function reserve() { const result = await store.reserveSendAttempt(deliveryRequest, deliverySession); assert.ok(result.ok); return result.value; }
   async function send() {
@@ -157,7 +168,7 @@ export function deliveryHarness() {
     return { attempt, result };
   }
   return { state, mail, jobs, controls, store, attemptStore, writebackStore, tokenCalls, tokenProvider, gmailRequests, gmail,
-    deps, adapter, attachments, table, recordsTable, sheets, makeTransport, worker, expireClaim, reserve, send };
+    deps, adapter, attachments, table, recordsTable, sheets, makeTransport, worker, expireClaim, reserve, send, sheetBindings, getSpreadsheetId };
 }
 
 export type DeliveryHarness = ReturnType<typeof deliveryHarness>;

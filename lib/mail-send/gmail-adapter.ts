@@ -2,10 +2,12 @@
 import { serializeDraftVersion } from "../mail-storage/version-envelope.ts";
 import { parseInstant } from "../rules/time.ts";
 import { buildMailMime, type AttachmentVersionSource } from "./mime.ts";
+import { preDispatchNotSentEvidence, validGmailMessageId } from "./result-checks.ts";
+import type { ClubDeliveryDependencies } from "./club-delivery-deps.ts";
 import type { GmailSentEvidence, MailSendAttempt, MailSendAttemptStore, RegisteredGmailAdapter,
   SendAttemptExecution, SendAttemptResult, SendUnknownCause } from "./attempts.ts";
 
-/** 結構相容於 PR #20 ClubTokenProvider；本輪不另做 OAuth 或讀取環境變數。 */
+/** 與既有 ClubTokenProvider 相容；保留型別供接線使用，不在 Adapter 讀取 OAuth／Session／Neon。 */
 export interface ClubMailTokenProvider { getAccessToken(clubId: string): Promise<string> }
 export interface ClubSenderSource {
   /** 從同社團 club_connection 的可信 Google 身分讀取，不接受前端 From。 */
@@ -20,7 +22,7 @@ export interface MailDeliveryStore extends MailSendAttemptStore {
 }
 const unavailable = (): SendAttemptResult<never> => ({ ok: false, code: "unavailable" });
 const text = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
-export const validGmailMessageId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(v);
+export { validGmailMessageId } from "./result-checks.ts";
 function freeze<T>(value: T): T {
   if (value && typeof value === "object") { Object.values(value).forEach(freeze); Object.freeze(value); }
   return value;
@@ -28,7 +30,7 @@ function freeze<T>(value: T): T {
 
 export function createRegisteredGmailAdapter(deps: {
   readonly store: MailDeliveryStore;
-  readonly tokenProvider: ClubMailTokenProvider;
+  readonly getAccessToken: ClubDeliveryDependencies["getAccessToken"];
   readonly senderSource: ClubSenderSource;
   readonly attachments: AttachmentVersionSource;
   /** 必須為單次 HTTP transport；不得傳入有自動重試的 wrapper／SDK。 */
@@ -53,6 +55,7 @@ export function createRegisteredGmailAdapter(deps: {
       const execution = dispatch.execution;
       let raw: string;
       let token: string;
+      let approvedSha256: string;
       try {
         const read = await deps.store.readSendAttempt(identity, trustedSession);
         if (!read.ok) throw new Error();
@@ -63,16 +66,31 @@ export function createRegisteredGmailAdapter(deps: {
           draft.clubId !== execution.clubId || draft.id !== attempt.binding.draftId ||
           draft.revision !== attempt.binding.draftRevision || !encoded.ok || encoded.value.sha256 !== attempt.binding.sha256 ||
           dispatch.messageIdHeader !== attempt.messageIdHeader || parseInstant(attempt.updatedAt) === null) throw new Error();
+        approvedSha256 = encoded.value.sha256;
         const sender = await deps.senderSource.loadSender(execution.clubId);
         if (sender.clubId !== execution.clubId) throw new Error();
         raw = await buildMailMime({ draft, from: sender.email, messageIdHeader: dispatch.messageIdHeader,
           date: new Date(attempt.updatedAt).toUTCString(), attachments: deps.attachments });
-        token = await deps.tokenProvider.getAccessToken(execution.clubId);
+      } catch { return unknown(execution, "interrupted"); }
+      try {
+        token = await deps.getAccessToken(execution.clubId);
         if (!text(token) || /[\r\n\u0000]/.test(token)) throw new Error();
+      } catch (error) {
+        const proof = preDispatchNotSentEvidence(execution, error);
+        if (proof) {
+          try { return await deps.store.markSendPreDispatchFailed(execution, proof); }
+          catch { return unavailable(); }
+        }
+        return unknown(execution, "interrupted");
+      }
+      try {
         // 附件／Token 載入期間可能已被恢復為 unknown；已失效的 execution 不再開始 HTTP。
         const latest = await deps.store.readSendAttempt(identity, trustedSession);
         if (!latest.ok || latest.value.status !== "sending" || latest.value.version !== execution.version ||
-          latest.value.binding.clubId !== execution.clubId || latest.value.binding.sha256 !== encoded.value.sha256) throw new Error();
+          latest.value.binding.clubId !== execution.clubId || latest.value.binding.sha256 !== approvedSha256) throw new Error();
+        // 這是獨立、短暫且必須已 commit 的開始標記，不把 Gmail 包在資料庫交易 callback 裡。
+        const begun = await deps.store.beginGmailHttp(execution, trustedSession);
+        if (!begun.ok) return begun;
       } catch { return unknown(execution, "interrupted"); }
 
       let gmailMessageId: string;

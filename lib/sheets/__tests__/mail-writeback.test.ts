@@ -86,7 +86,7 @@ describe("④寫回工作與 Gmail 分離（Fake 持久化契約，非 Neon E2E�
           ...(tamper === "club" ? { clubId: "club-b" } : { spreadsheetId: "foreign-sheet" }) } } };
         return r;
       } };
-      const worker = createMailWritebackWorker({ store, tokenProvider: h.tokenProvider, makeTransport: h.makeTransport });
+      const worker = createMailWritebackWorker({ store, getAccessToken: h.deps.getAccessToken, getSpreadsheetId: h.getSpreadsheetId, makeTransport: h.makeTransport });
       assert.equal((await worker.writeSentAttempt({ attemptId: attempt.id }, deliverySession)).status, "conflict");
       assert.equal(h.sheets.connections.length, 0);
     }
@@ -113,7 +113,7 @@ describe("④寫回工作與 Gmail 分離（Fake 持久化契約，非 Neon E2E�
   }
   it("兩個 worker 並發最多一筆 append（同一 Fake Store，不冒充跨程序 SQL）", async () => {
     const h = deliveryHarness(); const { attempt } = await h.send();
-    const second = createMailWritebackWorker({ store: h.writebackStore, tokenProvider: h.tokenProvider, makeTransport: h.makeTransport });
+    const second = createMailWritebackWorker({ store: h.writebackStore, getAccessToken: h.deps.getAccessToken, getSpreadsheetId: h.getSpreadsheetId, makeTransport: h.makeTransport });
     const results = await Promise.all([h.worker.writeSentAttempt({ attemptId: attempt.id }, deliverySession),
       second.writeSentAttempt({ attemptId: attempt.id }, deliverySession)]);
     assert.equal(results.filter(r => r.status === "complete").length, 1); assert.equal(h.sheets.appends, 1); assert.equal(h.table.length, 3);
@@ -202,7 +202,7 @@ describe("④寫回工作與 Gmail 分離（Fake 持久化契約，非 Neon E2E�
     let started!: () => void; let release!: () => void;
     const begun = new Promise<void>(resolve => { started = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
-    const firstWorker = createMailWritebackWorker({ store: h.writebackStore, tokenProvider: h.tokenProvider,
+    const firstWorker = createMailWritebackWorker({ store: h.writebackStore, getAccessToken: h.deps.getAccessToken, getSpreadsheetId: h.getSpreadsheetId,
       makeTransport(connection) {
         const client = h.makeTransport(connection);
         return { ...client, async appendRows(...args) { started(); await gate; return client.appendRows(...args); } };
@@ -242,7 +242,7 @@ describe("④寫回工作與 Gmail 分離（Fake 持久化契約，非 Neon E2E�
       assert.ok(["'3. 往來紀錄'", "'4. 信件紀錄'"].includes(range));
       return Response.json({ range, values: range === "'3. 往來紀錄'" ? h.recordsTable : h.table });
     };
-    const worker = createGoogleMailWritebackWorker({ store: h.writebackStore, tokenProvider: h.tokenProvider, fetcher });
+    const worker = createGoogleMailWritebackWorker({ store: h.writebackStore, getAccessToken: h.deps.getAccessToken, getSpreadsheetId: h.getSpreadsheetId, fetcher });
     assert.equal((await worker.writeSentAttempt({ attemptId: attempt.id }, deliverySession)).status, "complete");
     assert.equal(appends, 1); assert.equal(h.gmailRequests.length, 1);
   });
@@ -259,7 +259,7 @@ describe("④寫回工作與 Gmail 分離（Fake 持久化契約，非 Neon E2E�
         }
         return Response.json({ range, values: range === "'3. 往來紀錄'" ? h.recordsTable : h.table });
       };
-      const worker = createGoogleMailWritebackWorker({ store: h.writebackStore, tokenProvider: h.tokenProvider, fetcher });
+      const worker = createGoogleMailWritebackWorker({ store: h.writebackStore, getAccessToken: h.deps.getAccessToken, getSpreadsheetId: h.getSpreadsheetId, fetcher });
       assert.equal((await worker.writeSentAttempt({ attemptId: attempt.id }, deliverySession)).status, "unknown");
       assert.equal((await worker.writeSentAttempt({ attemptId: attempt.id }, deliverySession)).status, "complete");
       assert.equal(posts, 1); assert.equal(h.gmailRequests.length, 1);
