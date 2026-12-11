@@ -177,3 +177,13 @@ offline-flow 已保留這個步驟，保存失敗便停止，之後才呼叫共�
 
 D-032 仍暫定；本輪不實作 Drive／④封存、Neon schema、正式寄送 API 或 Gmail adapter。
 目前只有共用純檢查及離線整合；沒有真 Session／Neon／Google E2E 或正式寄信安全驗收。
+
+## D-033 寄送作業接口草案
+
+`attempts.ts` 定義 reserve、單次 dispatch 領取、結果回報、人工核對及超時恢復的伺服器內部接口；
+`attempt-checks.ts` 重用核准／E01／E02、寄前檢核、既有 SHA-256 封裝及每日上限，提供鎖內資料的純檢查。
+沒有新增 Neon 或 Gmail 實作；Fake Adapter 僅位於 `__tests__/helpers/`，正式程式不得匯入。
+完整信任邊界、狀態表、交易保證及 Liana 待確認事項見 [attempt-contract.md](./attempt-contract.md)。
+HTTP 4xx 不單獨構成 failed 證據；拒絕證據須由可信後端獨立查驗並綁定作業／execution／version，否則維持 unknown。
+未決寄件全社團暫停策略，以及人工未寄出是否映射為 failed + confirmed_not_sent，仍待 Liana 確認；
+定案前不放寬 Preflight，也不將 Fake 的候選人工處理映射當成正式重送授權。
