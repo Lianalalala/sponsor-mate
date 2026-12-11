@@ -26,7 +26,7 @@ async function WorkGate() {
 
 export default function WorkPage() {
   return (
-    <Suspense fallback={<p className="px-8 py-6 text-[#5B6470]">正在確認登入狀態…</p>}>
+    <Suspense fallback={<p className="px-8 py-6 text-ink-muted">正在確認登入狀態…</p>}>
       <WorkGate />
     </Suspense>
   );

@@ -29,7 +29,7 @@ describe("migration 名稱", () => {
 describe("建表（up）", () => {
   it("依序建立社團三張表，再建立建表作業紀錄", async () => {
     const tables = (await sqlOf("up")).flatMap((s) => s.match(/^create table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch"]);
+    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch", "user_profile"]);
   });
 
   it("club：id、名稱、建立時間", async () => {
@@ -121,6 +121,6 @@ describe("建表（up）", () => {
 describe("還原（down）", () => {
   it("反過來刪：先刪建表作業紀錄，最後刪 club", async () => {
     const dropped = (await sqlOf("down")).flatMap((s) => s.match(/^drop table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(dropped, ["import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
+    assert.deepEqual(dropped, ["user_profile", "import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
   });
 });

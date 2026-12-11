@@ -103,7 +103,7 @@ export interface ExistingVendor {
 export interface ExistingEvent {
   id: string;
   name: string;
-  /** 籌備中／招商中／已結束／歷史 */
+  /** 籌備中／招商中／招商結束／活動結束／歷史 */
   status: string;
 }
 

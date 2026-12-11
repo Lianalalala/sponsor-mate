@@ -4,11 +4,11 @@ import type { Stats } from "@/lib/lead-page/view";
 
 function Stat({ label, value, suffix, alert }: { label: string; value: number; suffix?: string; alert?: boolean }) {
   return (
-    <div className={`rounded-xl border px-4 py-3.5 ${alert ? "border-[#F2C9BC] bg-[#FFF6F3]" : "border-[#E3E6EA] bg-white"}`}>
-      <dt className={`text-xs ${alert ? "text-[#9A3412]" : "text-[#5B6470]"}`}>{label}</dt>
+    <div className={`rounded-xl border px-4 py-3.5 ${alert ? "border-[#F2C9BC] bg-[#FFF6F3]" : "border-line bg-white"}`}>
+      <dt className={`text-xs ${alert ? "text-[#9A3412]" : "text-ink-muted"}`}>{label}</dt>
       <dd className={`mt-1 text-[26px] font-bold ${alert ? "text-[#9A3412]" : ""}`}>
         {value}
-        {suffix && <span className="text-[15px] font-medium text-[#5B6470]">{suffix}</span>}
+        {suffix && <span className="text-[15px] font-medium text-ink-muted">{suffix}</span>}
       </dd>
     </div>
   );

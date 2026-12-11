@@ -44,12 +44,12 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
   return (
     <aside
       aria-label="側邊欄"
-      className="flex flex-col gap-4 border-b border-[#E3E6EA] bg-white px-4 py-4 md:sticky md:top-0 md:h-screen md:w-56 md:shrink-0 md:gap-6 md:border-r md:border-b-0 md:py-5"
+      className="flex flex-col gap-4 border-b border-line bg-white px-4 py-4 md:sticky md:top-0 md:h-screen md:w-56 md:shrink-0 md:gap-6 md:border-r md:border-b-0 md:py-5"
     >
       <div className="flex items-baseline justify-between gap-3 px-2 md:block">
         <div>
-          <Link href="/" className="text-[17px] font-bold tracking-tight text-[#1B1F24]">sponsor-mate</Link>
-          <div className="mt-0.5 text-[13px] text-[#5B6470]">{clubName}</div>
+          <Link href="/dashboard" className="text-[17px] font-medium tracking-tight text-rose">最強一人公關部</Link>
+          <div className="mt-0.5 text-[13px] text-ink-muted">{clubName}</div>
         </div>
         {/* 手機版：名字放在右上角 */}
         <div className="flex items-center gap-2 text-[13px] md:hidden">
@@ -68,19 +68,19 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
               href={item.href}
               aria-current={active ? "page" : undefined}
               className={`flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 ${
-                active ? "bg-[#EEF2FC] font-semibold text-[#2952CC]" : "text-[#3F4752] hover:bg-[#F0F1F3]"
+                active ? "bg-rose-soft font-semibold text-rose-strong" : "text-ink hover:bg-[#F7EDE2]"
               }`}
             >
               {item.label}
               {badge ? (
-                <span className="rounded-full bg-[#2952CC] px-2 text-xs text-white">{badge}</span>
+                <span className="rounded-full bg-rose-strong px-2 text-xs text-white">{badge}</span>
               ) : null}
             </Link>
           );
         })}
       </nav>
 
-      <div className="mt-auto hidden items-center gap-2 border-t border-[#E3E6EA] px-2 pt-3 text-[13px] md:flex">
+      <div className="mt-auto hidden items-center gap-2 border-t border-line px-2 pt-3 text-[13px] md:flex">
         <span className="font-medium">{userName}</span>
         <RoleTag role={role} label={roleLabel} />
       </div>
@@ -92,7 +92,7 @@ function RoleTag({ role, label }: { role: MemberRole; label: string }) {
   return (
     <span
       className={`rounded-full px-2 py-0.5 text-xs ${
-        role === "pr_lead" ? "bg-[#1B1F24] text-white" : "bg-[#F0F1F3] text-[#3F4752]"
+        role === "pr_lead" ? "bg-ink text-white" : "bg-[#F7EDE2] text-ink"
       }`}
     >
       {label}

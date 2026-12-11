@@ -1,206 +1,125 @@
 import { headers } from "next/headers";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { CLUB_NAME_MAX_LENGTH } from "@/lib/club-name";
-import { connectedClubSummary } from "@/lib/club-connect/complete";
-import { connectNotice } from "@/lib/club-connect/messages";
-import { getCurrentUser, importAccessFor } from "@/lib/current-member";
-import { getDb } from "@/lib/db";
-import { provisionNotice, spreadsheetPanel, type SpreadsheetPanel } from "@/lib/provisioning/messages";
-import { dbProvisioningStore } from "@/lib/provisioning/store";
+import { getCurrentUser } from "@/lib/current-member";
+import { SignOut } from "./sign-out";
 
-// 首頁的功能入口依角色顯示。只隱藏入口不算權限控管：
-// /import 頁面和 /api/import/*、/api/club/connect/*、/api/club/spreadsheet 在伺服器端都會再檢查一次。
-async function Entries({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
-  const [user, params] = await Promise.all([getCurrentUser(await headers()), searchParams]);
-  // 只認得固定的代碼，網址上的其他內容不會顯示在畫面上。
-  // 社團名稱和社團帳號依登入者自己的社團ID 查資料庫，不從網址拿；查不到就用原本的通用訊息
-  const club =
-    params.connect === "ok" && user?.clubId
-      ? await connectedClubSummary(getDb(), user.clubId).catch(() => null)
-      : null;
-  const notice = connectNotice(params, club) ?? provisionNotice(params);
-  // 社團資料庫的狀態也是依登入者自己的社團查資料庫（讀取時會再確認是公關長）；讀不到就不顯示這一塊
-  const panel =
-    user?.role === "pr_lead" && user.clubId
-      ? await dbProvisioningStore(getDb(), user.id)
-          .readState(user.clubId)
-          .then((state) => (state ? spreadsheetPanel(state) : null))
-          .catch(() => null)
-      : null;
+// 開始頁（12/11，版型參考 Attio 首頁）。所有人都看得到；「免費開始」「登入」一律先到登入頁 /onboarding。
+// 連接社團帳號、建立資料庫的 API 完成後會導回「/」並帶結果代碼，這種情況直接轉給 /start 處理。
 
-  return (
-    <>
-      {notice && (
-        <p
-          role={notice.kind === "error" ? "alert" : "status"}
-          className={`mt-6 border-l-4 bg-white px-4 py-3 ${NOTICE_BORDER[notice.kind]}`}
-        >
-          {notice.message}
-        </p>
-      )}
-      {!user ? (
-        <p className="mt-6">
-          請先 <Link href="/login" className="font-medium text-[#0F5C73] underline">登入</Link>。
-        </p>
-      ) : !user.role ? (
-        <ConnectClub email={user.email} />
-      ) : (
-        <ul className="mt-6 space-y-3">
-          {panel && (
-            <li>
-              <ClubSpreadsheet panel={panel} />
-            </li>
-          )}
-          <li>
-            {user.role === "pr_lead" ? (
-              <Link
-                href="/dashboard"
-                className="block rounded border border-[#B9D3DA] bg-white px-4 py-3 hover:border-[#0F5C73]"
-              >
-                <span className="font-medium">公關長首頁</span>
-                <span className="mt-1 block text-sm text-[#46636D]">
-                  待審的信、結果不明的寄送、新廠商提案，和接下來兩週的事
-                </span>
-              </Link>
-            ) : (
-              <Link
-                href="/work"
-                className="block rounded border border-[#B9D3DA] bg-white px-4 py-3 hover:border-[#0F5C73]"
-              >
-                <span className="font-medium">我的工作</span>
-                <span className="mt-1 block text-sm text-[#46636D]">
-                  今天的待辦、負責的廠商，和幫你準備信件的公關小幫手
-                </span>
-              </Link>
-            )}
-          </li>
-          {importAccessFor(user).allowed && (
-            <li>
-              <Link
-                href="/import"
-                className="block rounded border border-[#B9D3DA] bg-white px-4 py-3 hover:border-[#0F5C73]"
-              >
-                <span className="font-medium">匯入舊資料</span>
-                <span className="mt-1 block text-sm text-[#46636D]">
-                  上傳舊的 Excel／CSV，整理成資料表的格式並逐筆確認
-                </span>
-              </Link>
-            </li>
-          )}
-          <li className="text-sm text-[#46636D]">
-            已登入 {user.email}（<Link href="/login" className="underline">帳號</Link>）
-          </li>
-        </ul>
-      )}
-    </>
-  );
-}
+const RESULT_KEYS = ["connect", "connect_error", "sheet", "sheet_error"];
 
-const NOTICE_BORDER = {
-  success: "border-[#2E7D32]",
-  info: "border-[#B26A00]",
-  error: "border-[#B3261E]",
-} as const;
-
-/**
- * 公關長的「社團資料庫」：在社團帳號的 Google 雲端硬碟建立招商用的試算表（一個社團只會有一份）。
- * 按鈕只是入口，真正的權限檢查、防止重複建立都在 /api/club/spreadsheet 和資料庫裡。
- */
-function ClubSpreadsheet({ panel }: { panel: SpreadsheetPanel }) {
-  const box = "rounded border border-[#B9D3DA] bg-white px-4 py-3";
-  if (panel.kind === "ready") {
-    return (
-      <a href={panel.url} target="_blank" rel="noopener noreferrer" className={`block ${box} hover:border-[#0F5C73]`}>
-        <span className="font-medium">開啟社團資料庫</span>
-        <span className="mt-1 block text-sm text-[#46636D]">
-          Google 試算表，存在社團帳號的雲端硬碟（另開分頁）。匯入舊資料完成前，請不要手動修改這份試算表。
-        </span>
-      </a>
-    );
+export default async function Landing(props: PageProps<"/">) {
+  const params = await props.searchParams;
+  const query = new URLSearchParams();
+  for (const key of RESULT_KEYS) {
+    const value = params[key];
+    if (typeof value === "string") query.set(key, value);
   }
-  if (panel.kind !== "can_create") {
-    return (
-      <div className={box}>
-        <span className="font-medium">社團資料庫</span>
-        <span className="mt-1 block text-sm text-[#46636D]">
-          {panel.kind === "in_progress"
-            ? "正在建立中，請過一分鐘後重新整理這個頁面。"
-            : "上次建立時發生狀況，已暫停。請先看看社團雲端硬碟裡有沒有新的試算表（不要刪除），再聯絡專案開發者核對。"}
-        </span>
-      </div>
-    );
-  }
-  return (
-    <form method="post" action="/api/club/spreadsheet" className={`space-y-3 ${box}`}>
-      <h2 className="font-medium">建立社團資料庫</h2>
-      <p className="text-sm text-[#46636D]">
-        在社團帳號的 Google 雲端硬碟建立一份試算表，之後的廠商名單和寄信紀錄都存在這裡。
-        一個社團只會建立一份；按下後約需數秒，請等頁面跳轉，不用重按。
-      </p>
-      <button
-        type="submit"
-        className="rounded-md bg-[#0F5C73] px-5 py-2.5 font-medium text-white hover:bg-[#0B4A5D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5C73]"
-      >
-        建立資料庫
-      </button>
-    </form>
-  );
-}
+  if (query.size > 0) redirect(`/start?${query.toString()}`);
 
-/** 已登入、但還不在任何社團的人：可以用社團 Google 帳號連接系統，完成後成為公關長（D-020） */
-function ConnectClub({ email }: { email: string }) {
   return (
-    <div className="mt-6 space-y-4">
-      <p>
-        {email} 還不在任何社團的成員名單裡。如果你是組員，請公關長把你加進名單。
-      </p>
-      <form
-        method="post"
-        action="/api/club/connect/start"
-        className="space-y-3 rounded border border-[#B9D3DA] bg-white px-4 py-4"
-      >
-        <h2 className="font-medium">我是公關長：連接社團帳號</h2>
-        <p className="text-sm text-[#46636D]">
-          用社團的 Google 帳號授權「寄信」和「在社團雲端硬碟建立試算表」。
-          按下按鈕後 Google 會請你選帳號，請選<strong>社團的</strong>帳號，不是你的個人帳號。
-          完成後你會成為這個社團的公關長。
-        </p>
-        <label className="block">
-          <span className="text-sm font-medium">社團名稱</span>
-          <input
-            name="clubName"
-            required
-            maxLength={CLUB_NAME_MAX_LENGTH}
-            placeholder="例如：台大熱舞社"
-            className="mt-1 block w-full rounded border border-[#B9D3DA] px-3 py-2"
-          />
-        </label>
-        <button
-          type="submit"
-          className="rounded-md bg-[#0F5C73] px-5 py-2.5 font-medium text-white hover:bg-[#0B4A5D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5C73]"
+    <div className="min-h-screen bg-cream text-ink">
+      <header className="border-b border-line bg-cream">
+        <nav className="mx-auto flex max-w-6xl items-center gap-8 px-6 py-4">
+          <Link href="/" className="text-lg font-medium text-rose">
+            最強一人公關部
+          </Link>
+          <div className="hidden gap-6 text-ink-muted sm:flex">
+            <a href="#features" className="hover:text-ink">功能</a>
+            <a href="#how" className="hover:text-ink">怎麼開始</a>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <Suspense fallback={<StartButtons signedIn={false} />}>
+              <NavActions />
+            </Suspense>
+          </div>
+        </nav>
+      </header>
+
+      <main className="mx-auto max-w-6xl border-x border-line bg-cream px-6">
+        <section className="flex flex-col items-center py-24 text-center sm:py-32">
+          <p className="rounded-full border border-line bg-white px-4 py-1.5 text-sm text-ink-muted">給大學社團公關部的招商小幫手</p>
+          <h1 className="mt-8 max-w-3xl text-4xl font-medium leading-tight tracking-tight sm:text-6xl">一個人，也能撐起整個公關部。</h1>
+          <p className="mt-6 max-w-xl text-lg leading-relaxed text-ink-muted">
+            整理歷屆廠商資料、準備招商信、提醒你下一步該聯絡誰。每一封信都由你確認後才寄出。
+          </p>
+          <Link href="/onboarding" className="mt-10 rounded-lg bg-rose-strong px-6 py-3 font-medium text-white hover:bg-rose-hover">
+            免費開始
+          </Link>
+        </section>
+
+        <section
+          id="features"
+          className="grid gap-4 border-t border-line py-16 sm:grid-cols-3"
+          style={{ backgroundImage: "radial-gradient(#ead9c8 1px, transparent 1px)", backgroundSize: "16px 16px" }}
         >
-          連接社團帳號
-        </button>
-      </form>
-      <p className="text-sm text-[#46636D]">
-        <Link href="/login" className="underline">帳號／登出</Link>
-      </p>
+          {[
+            ["舊資料一次整理", "把歷屆的 Excel、CSV 丟進來，系統整理格式、找出重複的廠商，你確認後才寫進社團資料庫。"],
+            ["逐封確認才寄出", "信件草稿、寄前檢核、每日寄信上限都由系統把關；沒有你按下確認，任何一封信都不會寄出。"],
+            ["交接不再斷層", "資料存在社團自己的 Google 雲端硬碟，換屆時跟著社團帳號交接，學弟妹接手就看得到完整紀錄。"],
+          ].map(([title, body]) => (
+            <div key={title} className="rounded-2xl border border-line bg-white p-6">
+              <p className="font-medium">{title}</p>
+              <p className="mt-2 text-sm leading-relaxed text-ink-muted">{body}</p>
+            </div>
+          ))}
+        </section>
+
+        <section id="how" className="border-t border-line py-16">
+          <p className="text-center text-sm text-ink-muted">怎麼開始</p>
+          <ol className="mx-auto mt-6 grid max-w-4xl gap-3 sm:grid-cols-3">
+            {[
+              ["公關長登入", "用個人 Google 帳號登入，連接社團的 Google 帳號"],
+              ["建立資料庫", "在社團雲端硬碟建立試算表，匯入舊資料"],
+              ["邀請組員", "組員用自己的帳號登入，分工聯絡廠商"],
+            ].map(([title, body], i) => (
+              <li key={title} className="flex gap-3 rounded-xl border border-line bg-white p-4">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-soft text-xs text-rose-strong">{i + 1}</span>
+                <span>
+                  <span className="block text-sm font-medium">{title}</span>
+                  <span className="mt-1 block text-sm text-ink-muted">{body}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </main>
+
+      <footer className="border-t border-line py-8 text-center text-xs text-ink-muted">
+        最強一人公關部・115-1 NTU Challengers
+      </footer>
     </div>
   );
 }
 
-export default function Home(props: PageProps<"/">) {
+async function NavActions() {
+  const user = await getCurrentUser(await headers()).catch(() => null);
+  return <StartButtons signedIn={user !== null} email={user?.email} />;
+}
+
+function StartButtons({ signedIn, email }: { signedIn: boolean; email?: string }) {
+  if (signedIn) {
+    return (
+      <>
+        <span className="hidden text-sm text-ink-muted md:inline">{email}</span>
+        <SignOut />
+        <Link href="/start" className="rounded-lg bg-rose-strong px-4 py-2 text-sm font-medium text-white hover:bg-rose-hover">
+          進入系統
+        </Link>
+      </>
+    );
+  }
   return (
-    <main className="min-h-screen bg-[#EAF3F5] px-4 py-16 text-[#14323C] sm:py-24">
-      <div className="mx-auto max-w-md">
-        <h1 className="text-3xl font-semibold">Sponsor Mate</h1>
-        <p className="mt-2 text-[#46636D]">社團公關部的招商小幫手。</p>
-        <Suspense fallback={<p className="mt-6 text-[#46636D]">正在確認登入狀態…</p>}>
-          <Entries searchParams={props.searchParams} />
-        </Suspense>
-      </div>
-    </main>
+    <>
+      <Link href="/onboarding" className="rounded-lg border border-line-strong bg-white px-4 py-2 text-sm text-ink hover:bg-cream">
+        登入
+      </Link>
+      <Link href="/onboarding" className="rounded-lg bg-rose-strong px-4 py-2 text-sm font-medium text-white hover:bg-rose-hover">
+        免費開始
+      </Link>
+    </>
   );
 }

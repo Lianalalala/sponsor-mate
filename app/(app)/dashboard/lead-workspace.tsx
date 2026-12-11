@@ -212,7 +212,7 @@ export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }
       <main className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
         <div className="flex flex-wrap items-baseline gap-3">
           <h1 className="text-[22px] font-bold">首頁</h1>
-          <span className="text-[#5B6470]">{formatTaskDate(data.today)}</span>
+          <span className="text-ink-muted">{formatTaskDate(data.today)}</span>
         </div>
         <StatsRow stats={stats} />
         <div className="flex flex-wrap items-start gap-5">
@@ -231,7 +231,7 @@ export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }
         onSend={handleSend}
         placeholder="例如：下週三提醒我跟指導老師回報進度"
         className="h-[720px] flex-[1_1_360px] lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)]"
-        badge={<span className="rounded-full bg-[#F0F1F3] px-2 py-0.5 text-xs text-[#3F4752]">公關長模式</span>}
+        badge={<span className="rounded-full bg-[#F7EDE2] px-2 py-0.5 text-xs text-ink">公關長模式</span>}
       />
     </div>
   );

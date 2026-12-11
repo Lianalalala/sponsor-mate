@@ -1,22 +1,32 @@
 @import "tailwindcss";
 
+/*
+ * 配色（12/11 Liana 定：淺色、米白底配玫瑰色，來自蘇的配色）。
+ * 玫瑰色 #B46A72 對米白底的對比只有 3.76:1，不夠當內文（WCAG 內文要 4.5:1），
+ * 所以只當品牌色（logo、進度條、選取框）；內文用 ink，按鈕用 rose-strong 配白字。
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fff7e6;
+  --foreground: #4a3b3c;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-cream: #fff7e6;
+  --color-sand: #fbefe0;
+  --color-field: #fffcf6;
+  --color-line: #ead9c8;
+  --color-line-strong: #d9c3b0;
+  --color-rose: #b46a72;
+  --color-rose-strong: #9a4f58;
+  --color-rose-hover: #84424b;
+  --color-rose-soft: #f6e3e5;
+  --color-ink: #4a3b3c;
+  --color-ink-muted: #7a6a6b;
+  --color-ink-faint: #a89a9b;
   --font-sans: system-ui, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {

@@ -6,7 +6,7 @@ import { sortTodos, todoDateLabel } from "@/lib/member-page/view";
 import type { RunAction } from "./member-workspace";
 
 const SOURCE_STYLE: Record<TodoSource, string> = {
-  system: "bg-[#E8EEFB] text-[#24439E]",
+  system: "bg-rose-soft text-rose-strong",
   lead: "bg-[#EEEAFB] text-[#4B3AA8]",
 };
 
@@ -33,10 +33,10 @@ export default function TodoList({
   const remaining = sorted.filter((t) => !doneIds.has(t.id)).length;
 
   return (
-    <section aria-labelledby="todo-heading" className="rounded-xl border border-[#E3E6EA] bg-white px-4 py-5 sm:px-6">
+    <section aria-labelledby="todo-heading" className="rounded-xl border border-line bg-white px-4 py-5 sm:px-6">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
         <h1 id="todo-heading" className="text-lg font-bold">
-          我的待辦 <span className="text-sm font-normal text-[#5B6470]">還有 {remaining} 件</span>
+          我的待辦 <span className="text-sm font-normal text-ink-muted">還有 {remaining} 件</span>
         </h1>
         <div className="flex gap-2 text-xs">
           <SourceTag source="system" />
@@ -51,16 +51,16 @@ export default function TodoList({
           // 第一件還沒做的用實心按鈕，其他用外框，視覺上知道先做哪件
           const isNext = !done && sorted.findIndex((t) => !doneIds.has(t.id)) === index;
           return (
-            <li key={todo.id} className={`flex flex-wrap items-center gap-4 border-t border-[#F0F1F3] py-3 ${done ? "opacity-50" : ""}`}>
+            <li key={todo.id} className={`flex flex-wrap items-center gap-4 border-t border-[#F7EDE2] py-3 ${done ? "opacity-50" : ""}`}>
               <div className={`w-14 shrink-0 font-semibold ${label.urgent && !done ? "text-[#B4361F]" : ""}`}>
                 {label.main}
-                <div className="text-xs font-normal text-[#5B6470]">{label.sub}</div>
+                <div className="text-xs font-normal text-ink-muted">{label.sub}</div>
               </div>
               <div className="min-w-[200px] flex-1">
                 <div className="font-semibold">
                   <span className={done ? "line-through" : ""}>{todo.title}</span> <SourceTag source={todo.source} />
                 </div>
-                <div className="mt-0.5 text-[#5B6470]">{todo.detail}</div>
+                <div className="mt-0.5 text-ink-muted">{todo.detail}</div>
               </div>
               {done ? (
                 <span className="min-w-24 text-center text-[#1E6B3A]">已處理</span>
@@ -70,8 +70,8 @@ export default function TodoList({
                   onClick={() => onAction(todo.action, todo.vendorId, todo.activityId)}
                   className={`min-h-10 min-w-24 rounded-lg px-3.5 font-semibold ${
                     isNext
-                      ? "bg-[#2952CC] text-white hover:bg-[#1D3C99]"
-                      : "border border-[#C9CED6] bg-white text-[#1B1F24] hover:border-[#2952CC]"
+                      ? "bg-rose-strong text-white hover:bg-rose-hover"
+                      : "border border-line-strong bg-white text-ink hover:border-rose-strong"
                   }`}
                 >
                   {ACTION_LABEL[todo.action]}

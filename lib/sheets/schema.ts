@@ -41,7 +41,7 @@ export const MAIL_COLUMNS = [
   "最後更新時間",
 ] as const;
 
-export const EVENT_STATUSES = ["籌備中", "招商中", "已結束", HISTORY_EVENT_STATUS] as const;
+export const EVENT_STATUSES = ["籌備中", "招商中", "招商結束", "活動結束", HISTORY_EVENT_STATUS] as const;
 export const RECORD_CONTACT_STATUSES = [
   "未聯絡", "已寄出・尚未回覆", "已回覆・待處理", "洽談中", "已同意合作", "已拒絕", "待確認",
 ] as const;
@@ -101,7 +101,7 @@ export const SHEET_DEFINITIONS: readonly SheetDefinition[] = Object.freeze([
     "合作需求": "選填｜草稿帶入",
     "企劃書版本": "必填｜只記最新版，舊版看④信件紀錄｜歷史活動可留空",
     "企劃書連結": "必填｜寄前檢核查連結｜歷史活動可留空",
-    "活動狀態": "必填｜下拉選單：籌備中／招商中／已結束／歷史（歷史＝匯入舊資料時建立的過去活動）",
+    "活動狀態": "必填｜下拉選單：籌備中／招商中／招商結束／活動結束／歷史（歷史＝匯入舊資料時建立的過去活動）",
     "資料來源": "系統填",
     "最後更新時間": "系統填",
     "最後更新人": "系統填",

@@ -16,8 +16,8 @@ export default function ReplyPasteCard({ vendorName, saved, onSubmit }: ReplyPas
   const id = useId();
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-[#C9CED6] bg-[#FBFBFC] p-4">
-      <label htmlFor={id} className="text-[13px] text-[#5B6470]">
+    <div className="flex flex-col gap-2.5 rounded-xl border border-line-strong bg-field p-4">
+      <label htmlFor={id} className="text-[13px] text-ink-muted">
         {vendorName}的回覆（Email、LINE、電話筆記都可以）
       </label>
       <textarea
@@ -27,7 +27,7 @@ export default function ReplyPasteCard({ vendorName, saved, onSubmit }: ReplyPas
         disabled={saved}
         onChange={(e) => setText(e.target.value)}
         placeholder="把對方的回覆貼在這裡"
-        className="resize-y rounded-lg border border-[#C9CED6] p-2.5 disabled:bg-[#F0F1F3]"
+        className="resize-y rounded-lg border border-line-strong p-2.5 disabled:bg-[#F7EDE2]"
       />
       {saved ? (
         <p role="status" className="rounded-lg bg-[#E7F5EC] px-3 py-2 text-[13px] text-[#1E6B3A]">已記下回覆</p>
@@ -36,7 +36,7 @@ export default function ReplyPasteCard({ vendorName, saved, onSubmit }: ReplyPas
           type="button"
           disabled={!text.trim()}
           onClick={() => onSubmit(text.trim())}
-          className="min-h-10 self-start rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99] disabled:cursor-not-allowed disabled:bg-[#AEB9DA]"
+          className="min-h-10 self-start rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover disabled:cursor-not-allowed disabled:bg-[#D9AEB3]"
         >
           記下回覆
         </button>

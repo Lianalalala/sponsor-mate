@@ -146,7 +146,7 @@ export default function MemberWorkspace({ data, canSend }: { data: MemberPageDat
           canSend ? (
             <span className="rounded-full bg-[#E7F5EC] px-2 py-0.5 text-xs text-[#1E6B3A]">可自行寄信</span>
           ) : (
-            <span className="rounded-full bg-[#F0F1F3] px-2 py-0.5 text-xs text-[#3F4752]">寄信需公關長核准</span>
+            <span className="rounded-full bg-[#F7EDE2] px-2 py-0.5 text-xs text-ink">寄信需公關長核准</span>
           )
         }
       />

@@ -68,29 +68,29 @@ export default function MailCard({
   const locked = status !== "draft";
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-[#C9CED6] bg-[#FBFBFC] p-4">
+    <div className="flex flex-col gap-2.5 rounded-xl border border-line-strong bg-field p-4">
       {review && (
-        <div className="flex flex-col gap-1 border-b border-[#E3E6EA] pb-2.5 text-[13px]">
+        <div className="flex flex-col gap-1 border-b border-line pb-2.5 text-[13px]">
           <p>
             <span className="font-semibold">{review.submittedBy}</span>
-            <span className="text-[#5B6470]"> 送審・{review.submittedLabel}</span>
+            <span className="text-ink-muted"> 送審・{review.submittedLabel}</span>
             {review.revision > 1 && (
               <span className="ml-1.5 rounded-full bg-[#FFF3D6] px-2 py-0.5 text-xs text-[#8A5A00]">第 {review.revision} 版・退回後重送</span>
             )}
           </p>
-          {review.note && <p className="text-[#3F4752]">組員說明：{review.note}</p>}
+          {review.note && <p className="text-ink">組員說明：{review.note}</p>}
         </div>
       )}
       <dl className="grid grid-cols-[56px_minmax(0,1fr)] gap-y-1.5 text-[13px]">
-        <dt className="text-[#5B6470]">收件人</dt>
+        <dt className="text-ink-muted">收件人</dt>
         <dd className="break-words">{to}</dd>
-        <dt className="text-[#5B6470]">主旨</dt>
+        <dt className="text-ink-muted">主旨</dt>
         <dd className="break-words">{subject}</dd>
-        <dt className="text-[#5B6470]">附件</dt>
+        <dt className="text-ink-muted">附件</dt>
         <dd className="break-words">{attachments.length ? attachments.join("、") : "（沒有附件）"}</dd>
       </dl>
 
-      <div className="border-t border-[#E3E6EA] pt-2.5">
+      <div className="border-t border-line pt-2.5">
         {editing ? (
           <>
             <label htmlFor={bodyId} className="sr-only">信件內文</label>
@@ -99,11 +99,11 @@ export default function MailCard({
               value={currentBody}
               onChange={(e) => setCurrentBody(e.target.value)}
               rows={9}
-              className="w-full resize-y rounded-lg border border-[#C9CED6] p-2.5 text-[13px] leading-relaxed"
+              className="w-full resize-y rounded-lg border border-line-strong p-2.5 text-[13px] leading-relaxed"
             />
           </>
         ) : (
-          <p className="text-[13px] leading-relaxed whitespace-pre-line text-[#3F4752]">{currentBody}</p>
+          <p className="text-[13px] leading-relaxed whitespace-pre-line text-ink">{currentBody}</p>
         )}
       </div>
 
@@ -129,7 +129,7 @@ export default function MailCard({
       </div>
 
       {status === "submitted" && (
-        <p role="status" className="rounded-lg bg-[#EEF2FC] px-3 py-2 text-[13px] text-[#24439E]">
+        <p role="status" className="rounded-lg bg-rose-soft px-3 py-2 text-[13px] text-rose-strong">
           已送公關長審核{demo && "（示意：只改了畫面，沒有真的送出）"}
         </p>
       )}
@@ -151,14 +151,14 @@ export default function MailCard({
             <button
               type="button"
               onClick={() => { setConfirming(false); onSubmit(currentBody); }}
-              className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99]"
+              className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover"
             >
               確定寄出
             </button>
             <button
               type="button"
               onClick={() => setConfirming(false)}
-              className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium"
+              className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium"
             >
               取消
             </button>
@@ -167,7 +167,7 @@ export default function MailCard({
       )}
 
       {!locked && returning && (
-        <div className="flex flex-col gap-2 rounded-lg border border-[#C9CED6] bg-white p-3 text-[13px]">
+        <div className="flex flex-col gap-2 rounded-lg border border-line-strong bg-white p-3 text-[13px]">
           <label htmlFor={commentId} className="font-medium">留言給{review?.submittedBy ?? "組員"}（要改哪裡）</label>
           <textarea
             id={commentId}
@@ -175,21 +175,21 @@ export default function MailCard({
             onChange={(e) => setComment(e.target.value)}
             rows={3}
             placeholder="例如：附件請換成 v3，第二段的人數改成 450"
-            className="w-full resize-y rounded-lg border border-[#C9CED6] p-2.5"
+            className="w-full resize-y rounded-lg border border-line-strong p-2.5"
           />
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               disabled={!comment.trim()}
               onClick={() => { setReturning(false); setReturnedComment(comment.trim()); onReturn?.(comment.trim()); }}
-              className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99] disabled:cursor-not-allowed disabled:bg-[#AEB9DA]"
+              className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover disabled:cursor-not-allowed disabled:bg-[#D9AEB3]"
             >
               送出退回
             </button>
             <button
               type="button"
               onClick={() => setReturning(false)}
-              className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium"
+              className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium"
             >
               取消
             </button>
@@ -206,7 +206,7 @@ export default function MailCard({
           <button
             type="button"
             onClick={() => setEditing((v) => !v)}
-            className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium hover:border-[#2952CC]"
+            className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong"
           >
             {editing ? "完成修改" : "修改"}
           </button>
@@ -215,7 +215,7 @@ export default function MailCard({
               type="button"
               disabled={editing}
               onClick={() => setReturning(true)}
-              className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium hover:border-[#2952CC] disabled:cursor-not-allowed disabled:text-[#8A929D]"
+              className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong disabled:cursor-not-allowed disabled:text-ink-faint"
             >
               退回（附留言）
             </button>
@@ -224,7 +224,7 @@ export default function MailCard({
             type="button"
             disabled={editing || !allPassed || (canSend && Boolean(sendBlockedReason))}
             onClick={() => (canSend ? setConfirming(true) : onSubmit(currentBody))}
-            className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99] disabled:cursor-not-allowed disabled:bg-[#AEB9DA]"
+            className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover disabled:cursor-not-allowed disabled:bg-[#D9AEB3]"
           >
             {canSend ? "核准並寄出" : "送公關長審核"}
           </button>

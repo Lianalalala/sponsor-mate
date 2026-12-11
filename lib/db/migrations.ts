@@ -367,4 +367,39 @@ $$`.execute(db);
       await sql`drop function import_batch_reject_direct_delete()`.execute(db);
     },
   },
+  // 個人資料與 onboarding 進度（12/11 Liana 定：名字必填，職稱、屆數選填）。
+  // 一人一列，key 是 Better Auth 的 user id。不設外鍵到 Better Auth 的 user 表，那張表由 Better Auth 管理。
+  "2026-12-11-005-user-profile": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable("user_profile")
+        .addColumn("user_id", "text", (col) => col.primaryKey())
+        .addColumn("display_name", "text", (col) => col.notNull())
+        .addColumn("title", "text")
+        .addColumn("cohort", "text")
+        // 公關長走完 onboarding（按「完成」或「稍後再邀請」）的時間；組員用不到
+        .addColumn("onboarding_completed_at", "timestamptz")
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addCheckConstraint("user_profile_display_name_not_blank", sql`btrim(display_name) <> ''`)
+        .execute();
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.dropTable("user_profile").execute();
+    },
+  },
+  // 組員權限總開關（D-034：公關長可以開放所有組員自己審核並寄信，預設關；個別組員設定之後再做）
+  "2026-12-11-006-club-permissions": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .alterTable("club")
+        .addColumn("members_can_send", "boolean", (col) => col.notNull().defaultTo(false))
+        .execute();
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.alterTable("club").dropColumn("members_can_send").execute();
+    },
+  },
 };

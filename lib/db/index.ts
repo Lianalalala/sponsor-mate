@@ -25,6 +25,8 @@ export interface Database {
     /** 社團 Drive 裡的資料庫試算表；還沒建立前是 null */
     spreadsheet_id: string | null;
     created_at: CreatedAt;
+    /** D-034：開放所有組員自己審核並寄信（預設關） */
+    members_can_send: Generated<boolean>;
   };
   club_member: {
     id: Generated<string>;
@@ -72,6 +74,15 @@ export interface Database {
     resolved_at: Date | null;
   };
   /** 匯入舊資料的批次紀錄（lib/import）；同一社團同時只能有一批寫入中或等核對 */
+  user_profile: {
+    user_id: string;
+    display_name: string;
+    title: string | null;
+    cohort: string | null;
+    onboarding_completed_at: Date | null;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+  };
   import_batch: {
     id: Generated<string>;
     club_id: string;

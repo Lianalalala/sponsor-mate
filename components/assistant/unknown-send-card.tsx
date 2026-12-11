@@ -40,28 +40,28 @@ export default function UnknownSendCard({ to, subject, sentLabel, sender, search
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-[#F2C9BC] bg-[#FFFBF9] p-4">
       <dl className="grid grid-cols-[56px_minmax(0,1fr)] gap-y-1.5 text-[13px]">
-        <dt className="text-[#5B6470]">收件人</dt>
+        <dt className="text-ink-muted">收件人</dt>
         <dd className="break-words">{to}</dd>
-        <dt className="text-[#5B6470]">主旨</dt>
+        <dt className="text-ink-muted">主旨</dt>
         <dd className="break-words">{subject}</dd>
-        <dt className="text-[#5B6470]">送出</dt>
+        <dt className="text-ink-muted">送出</dt>
         <dd>{sentLabel}・{sender}</dd>
       </dl>
 
       <div className="border-t border-[#F2DDD5] pt-2.5 text-[13px]">
-        <p className="mb-1.5 text-[#5B6470]">Gmail 搜尋字串</p>
+        <p className="mb-1.5 text-ink-muted">Gmail 搜尋字串</p>
         <div className="flex flex-wrap items-center gap-2">
-          <code className="min-w-0 flex-1 rounded-lg border border-[#E3E6EA] bg-white px-2.5 py-2 text-xs break-all">{searchQuery}</code>
+          <code className="min-w-0 flex-1 rounded-lg border border-line bg-white px-2.5 py-2 text-xs break-all">{searchQuery}</code>
           <button
             type="button"
             onClick={copy}
-            className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium hover:border-[#2952CC]"
+            className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong"
           >
             {copied === "ok" ? "已複製" : "複製"}
           </button>
         </div>
         {copied === "failed" && <p className="mt-1 text-xs text-[#B4361F]">沒辦法自動複製，請手動選取上面的字串。</p>}
-        <p className="mt-1.5 text-xs text-[#5B6470]">確認前這封先占 1 封今日額度。系統不會自動重寄。</p>
+        <p className="mt-1.5 text-xs text-ink-muted">確認前這封先占 1 封今日額度。系統不會自動重寄。</p>
       </div>
 
       {status === "sent" && (
@@ -70,7 +70,7 @@ export default function UnknownSendCard({ to, subject, sentLabel, sender, search
         </p>
       )}
       {status === "not_sent" && (
-        <p role="status" className="rounded-lg bg-[#EEF2FC] px-3 py-2 text-[13px] text-[#24439E]">
+        <p role="status" className="rounded-lg bg-rose-soft px-3 py-2 text-[13px] text-rose-strong">
           已確認沒寄出，額度已釋放，之後可以重寄{demo && "（示意：沒有存檔，也沒有重寄）"}
         </p>
       )}
@@ -82,14 +82,14 @@ export default function UnknownSendCard({ to, subject, sentLabel, sender, search
             <button
               type="button"
               onClick={() => { setConfirmingNotSent(false); onConfirm("not_sent"); }}
-              className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99]"
+              className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover"
             >
               確定沒寄出
             </button>
             <button
               type="button"
               onClick={() => setConfirmingNotSent(false)}
-              className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium"
+              className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium"
             >
               取消
             </button>
@@ -102,14 +102,14 @@ export default function UnknownSendCard({ to, subject, sentLabel, sender, search
           <button
             type="button"
             onClick={() => onConfirm("sent")}
-            className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99]"
+            className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover"
           >
             確認已寄出
           </button>
           <button
             type="button"
             onClick={() => setConfirmingNotSent(true)}
-            className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium hover:border-[#2952CC]"
+            className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong"
           >
             確認沒寄出（可重寄）
           </button>

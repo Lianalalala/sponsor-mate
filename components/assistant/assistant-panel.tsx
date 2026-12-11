@@ -43,8 +43,8 @@ export default function AssistantPanel({ messages, onSend, badge, placeholder, c
   }
 
   return (
-    <aside ref={ref} aria-labelledby="assistant-heading" className={`flex min-w-0 flex-col rounded-xl border border-[#E3E6EA] bg-white ${className}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-[#E3E6EA] px-5 py-4">
+    <aside ref={ref} aria-labelledby="assistant-heading" className={`flex min-w-0 flex-col rounded-xl border border-line bg-white ${className}`}>
+      <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
         <h2 id="assistant-heading" className="text-base font-bold">公關小幫手</h2>
         {badge}
       </div>
@@ -53,14 +53,14 @@ export default function AssistantPanel({ messages, onSend, badge, placeholder, c
         {messages.map((m) => {
           if (m.role === "divider") {
             return (
-              <div key={m.id} className="self-center rounded-full bg-[#F0F1F3] px-2.5 py-1 text-xs text-[#3F4752]">
+              <div key={m.id} className="self-center rounded-full bg-[#F7EDE2] px-2.5 py-1 text-xs text-ink">
                 {m.text}
               </div>
             );
           }
           if (m.role === "user") {
             return (
-              <div key={m.id} className="max-w-[85%] self-end rounded-2xl rounded-br-sm bg-[#2952CC] px-3.5 py-2 text-white">
+              <div key={m.id} className="max-w-[85%] self-end rounded-2xl rounded-br-sm bg-rose-strong px-3.5 py-2 text-white">
                 {m.text}
               </div>
             );
@@ -75,7 +75,7 @@ export default function AssistantPanel({ messages, onSend, badge, placeholder, c
         <div ref={endRef} />
       </div>
 
-      <form onSubmit={submit} className="flex gap-2 border-t border-[#E3E6EA] px-4 py-3.5">
+      <form onSubmit={submit} className="flex gap-2 border-t border-line px-4 py-3.5">
         <label htmlFor="assistant-input" className="sr-only">輸入訊息</label>
         <input
           id="assistant-input"
@@ -83,9 +83,9 @@ export default function AssistantPanel({ messages, onSend, badge, placeholder, c
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={placeholder ?? "也可以直接打字，例如：催信 青禾便當"}
-          className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#C9CED6] px-3 text-[#1B1F24]"
+          className="min-h-11 min-w-0 flex-1 rounded-lg border border-line-strong px-3 text-ink"
         />
-        <button type="submit" className="min-h-11 rounded-lg bg-[#1B1F24] px-4 font-semibold text-white hover:bg-[#3F4752]">
+        <button type="submit" className="min-h-11 rounded-lg bg-ink px-4 font-semibold text-white hover:bg-ink">
           送出
         </button>
       </form>

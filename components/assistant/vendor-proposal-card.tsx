@@ -43,16 +43,16 @@ export default function VendorProposalCard({
   ];
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-[#C9CED6] bg-[#FBFBFC] p-4 text-[13px]">
+    <div className="flex flex-col gap-2.5 rounded-xl border border-line-strong bg-field p-4 text-[13px]">
       <p>
         <span className="font-semibold">{proposedBy}</span>
-        <span className="text-[#5B6470]"> 提案・{activityName}</span>
+        <span className="text-ink-muted"> 提案・{activityName}</span>
       </p>
 
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="text-xs text-[#5B6470]">
+            <tr className="text-xs text-ink-muted">
               <th scope="col" className="w-14 py-1.5 font-normal"><span className="sr-only">欄位</span></th>
               <th scope="col" className="py-1.5 pr-2 font-semibold">組員提案</th>
               {existing && <th scope="col" className="py-1.5 font-semibold">既有廠商</th>}
@@ -60,8 +60,8 @@ export default function VendorProposalCard({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.label} className="border-t border-[#E3E6EA] align-top">
-                <th scope="row" className="py-1.5 font-normal text-[#5B6470]">{row.label}</th>
+              <tr key={row.label} className="border-t border-line align-top">
+                <th scope="row" className="py-1.5 font-normal text-ink-muted">{row.label}</th>
                 <td className="py-1.5 pr-2 break-all">
                   <span className={`rounded px-1 ${row.match ? MATCH : ""}`}>{row.a}</span>
                 </td>
@@ -73,9 +73,9 @@ export default function VendorProposalCard({
               </tr>
             ))}
             {existing && (
-              <tr className="border-t border-[#E3E6EA] align-top">
-                <th scope="row" className="py-1.5 font-normal text-[#5B6470]">紀錄</th>
-                <td className="py-1.5 pr-2 text-[#5B6470]">（新提案）</td>
+              <tr className="border-t border-line align-top">
+                <th scope="row" className="py-1.5 font-normal text-ink-muted">紀錄</th>
+                <td className="py-1.5 pr-2 text-ink-muted">（新提案）</td>
                 <td className="py-1.5">{existing.history}</td>
               </tr>
             )}
@@ -88,7 +88,7 @@ export default function VendorProposalCard({
           橘色是看起來一樣的地方{highlight.email && "（Email 網域相同）"}{highlight.name && "（名稱相似）"}。系統不會自動合併，請你判斷。
         </p>
       ) : (
-        <p className="text-xs text-[#5B6470]">沒有找到疑似重複的既有廠商。</p>
+        <p className="text-xs text-ink-muted">沒有找到疑似重複的既有廠商。</p>
       )}
 
       {status !== "open" && (
@@ -102,7 +102,7 @@ export default function VendorProposalCard({
           <button
             type="button"
             onClick={() => onDecide("returned")}
-            className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium hover:border-[#2952CC]"
+            className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong"
           >
             退回
           </button>
@@ -110,7 +110,7 @@ export default function VendorProposalCard({
             <button
               type="button"
               onClick={() => onDecide("merged")}
-              className="min-h-10 rounded-lg border border-[#C9CED6] bg-white px-3.5 font-medium hover:border-[#2952CC]"
+              className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong"
             >
               是同一家（併入既有）
             </button>
@@ -118,7 +118,7 @@ export default function VendorProposalCard({
           <button
             type="button"
             onClick={() => onDecide("added")}
-            className="min-h-10 rounded-lg bg-[#2952CC] px-3.5 font-semibold text-white hover:bg-[#1D3C99]"
+            className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover"
           >
             確認新增
           </button>
