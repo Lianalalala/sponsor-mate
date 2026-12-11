@@ -53,6 +53,29 @@ async function Entries({ searchParams }: { searchParams: PageProps<"/">["searchP
               <ClubSpreadsheet panel={panel} />
             </li>
           )}
+          <li>
+            {user.role === "pr_lead" ? (
+              <Link
+                href="/dashboard"
+                className="block rounded border border-[#B9D3DA] bg-white px-4 py-3 hover:border-[#0F5C73]"
+              >
+                <span className="font-medium">公關長首頁</span>
+                <span className="mt-1 block text-sm text-[#46636D]">
+                  待審的信、結果不明的寄送、新廠商提案，和接下來兩週的事
+                </span>
+              </Link>
+            ) : (
+              <Link
+                href="/work"
+                className="block rounded border border-[#B9D3DA] bg-white px-4 py-3 hover:border-[#0F5C73]"
+              >
+                <span className="font-medium">我的工作</span>
+                <span className="mt-1 block text-sm text-[#46636D]">
+                  今天的待辦、負責的廠商，和幫你準備信件的公關小幫手
+                </span>
+              </Link>
+            )}
+          </li>
           {importAccessFor(user).allowed && (
             <li>
               <Link
