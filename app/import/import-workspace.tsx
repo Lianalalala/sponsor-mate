@@ -2,9 +2,10 @@
 
 // /import 的畫面：放進檔案 → 確認欄位 → 一次處理完（D-025）。
 // 規則都在 lib/washing/（純程式、有測試）：write-plan.ts 算出能不能確認、要寫進①②③⑤什麼；
-// 這裡只負責顯示與操作。這一頁還不會寫進任何試算表，寫入按鈕先停用。
+// 這裡只負責顯示與操作。①②③的既有資料由伺服器讀社團試算表後傳進來；
+// 按「照計畫寫入」後由 /api/import/commit 用試算表最新內容重算一次再寫，不相信這裡算的結果。
 
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { CONTACT_METHODS, type ContactMethod } from "@/lib/washing/contact";
 import { MERGE_DECISIONS, type DuplicateAnalysis, type MergeDecision } from "@/lib/washing/duplicates";
@@ -23,6 +24,7 @@ import {
   EMPTY_CHOICES,
   EVENT_COLUMNS,
   eventLabelsOf,
+  HISTORY_EVENT_STATUS,
   NEW_VENDOR,
   RECORD_COLUMNS,
   reviewImport,
@@ -31,6 +33,8 @@ import {
   type BlockerKind,
   type EventChoice,
   type ExistingEvent,
+  type ExistingRecord,
+  type ExistingVendor,
   type ImportChoices,
   type ImportContext,
   type ImportReview,
@@ -50,8 +54,36 @@ import {
 
 const STEPS = ["放進舊資料", "確認欄位", "一次處理完"];
 
-// ②現行活動、①既有廠商、③既有往來紀錄：連接社團試算表（Sheets 讀寫）前先是空的（D-025）
-const CURRENT_EVENTS: ExistingEvent[] = [];
+/** 一批最多幾列（12/4 定案；伺服器和資料庫也會擋） */
+const MAX_IMPORT_ROWS = 500;
+
+interface WriteCounts {
+  events: number;
+  vendorsCreated: number;
+  vendorsUpdated: number;
+  records: number;
+  staging: number;
+}
+type WriteState =
+  | { kind: "idle" }
+  | { kind: "writing" }
+  | { kind: "done"; counts: WriteCounts }
+  | { kind: "error"; message: string; rows: number[] };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 伺服器讀社團試算表得到的①廠商、②活動、③往來紀錄（D-025） */
+export interface ExistingData {
+  vendors: ExistingVendor[];
+  events: ExistingEvent[];
+  records: ExistingRecord[];
+}
+
+// ②的活動清單（含歷史活動），活動選單和摘要都從這裡拿
+const EventsContext = createContext<ExistingEvent[]>([]);
+/** 選單只列現行活動；歷史活動用「建立為歷史活動」依名稱對應，不重複建立 */
+const currentEvents = (events: ExistingEvent[]) => events.filter((event) => event.status !== HISTORY_EVENT_STATUS);
 
 type ChoicesChange = (change: (current: ImportChoices) => ImportChoices) => void;
 type Area = "ready" | "review" | "blocked";
@@ -93,12 +125,13 @@ const ACTION_LABEL: Record<RowAction, string> = {
 const selectStyle =
   "rounded-md border border-[#7FA6B3] bg-white px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-[#0F5C73]";
 
-export default function ImportWorkspace({ userEmail }: { userEmail: string }) {
+export default function ImportWorkspace({ userEmail, existing }: { userEmail: string; existing: ExistingData }) {
   const upload = useWashingUpload("/api/import");
   const { analysis, fields, setFields, output, setOutput, busy, error, step, reset, analyze, onPickFile, wash, file } =
     upload;
 
   return (
+    <EventsContext.Provider value={existing.events}>
     <div className="mt-2">
       <ol className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
         {STEPS.map((label, index) => (
@@ -112,7 +145,7 @@ export default function ImportWorkspace({ userEmail }: { userEmail: string }) {
         ))}
       </ol>
       <p className="mt-2 text-[15px] text-[#46636D]">
-        檔案只在處理當下讀進伺服器的記憶體，處理完就丟掉，不會存在伺服器上。這一頁還不會寫進任何試算表。
+        檔案只在處理當下讀進伺服器的記憶體，處理完就丟掉，不會存在伺服器上。最後一步按「照計畫寫入」才會寫進社團資料庫。
       </p>
 
       {error && (
@@ -149,11 +182,13 @@ export default function ImportWorkspace({ userEmail }: { userEmail: string }) {
           headers={analysis.headers}
           fields={fields}
           userEmail={userEmail}
+          existing={existing}
           onBack={() => setOutput(null)}
           onReset={reset}
         />
       )}
     </div>
+    </EventsContext.Provider>
   );
 }
 
@@ -170,6 +205,7 @@ function ReviewStep({
   headers,
   fields,
   userEmail,
+  existing,
   onBack,
   onReset,
 }: {
@@ -178,21 +214,48 @@ function ReviewStep({
   headers: string[];
   fields: (WashField | "")[];
   userEmail: string;
+  existing: ExistingData;
   onBack: () => void;
   onReset: () => void;
 }) {
   const [rows, setRows] = useState<WashedRow[]>(output.rows);
   const [choices, setChoices] = useState<ImportChoices>(EMPTY_CHOICES);
   const [batch] = useState(newBatch);
+  const [write, setWrite] = useState<WriteState>({ kind: "idle" });
+
+  async function submitWrite() {
+    setWrite({ kind: "writing" });
+    try {
+      const response = await fetch("/api/import/commit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batchId: batch.batchId, sourceName: fileName, rows, choices }),
+      });
+      const data: unknown = await response.json().catch(() => null);
+      if (response.ok && isRecord(data) && data.ok === true && isRecord(data.counts)) {
+        setWrite({ kind: "done", counts: data.counts as unknown as WriteCounts });
+        return;
+      }
+      const message = isRecord(data) && typeof data.message === "string" ? data.message : "寫入失敗，請稍後再試。";
+      const changedRows = isRecord(data) && Array.isArray(data.rows) ? data.rows.filter(Number.isInteger) : [];
+      setWrite({ kind: "error", message, rows: changedRows as number[] });
+    } catch {
+      setWrite({
+        kind: "error",
+        message: "連線中斷，不確定有沒有寫進去。請先不要重按，重新整理頁面；如果看到這批已寫入就不用再做，否則請聯絡專案開發者。",
+        rows: [],
+      });
+    }
+  }
 
   const context: ImportContext = useMemo(
     () => ({
-      vendors: [],
-      events: CURRENT_EVENTS,
-      records: [],
+      vendors: existing.vendors,
+      events: existing.events,
+      records: existing.records,
       batch: { batchId: batch.batchId, sourceName: fileName, createdAt: batch.createdAt, createdBy: userEmail },
     }),
-    [batch, fileName, userEmail],
+    [batch, fileName, userEmail, existing],
   );
   const review = useMemo(() => reviewImport(rows, choices, context), [rows, choices, context]);
   const sections = orderForReview(rows);
@@ -283,7 +346,12 @@ function ReviewStep({
         )}
       </div>
 
-      <PlanPreview review={review} />
+      <PlanPreview
+        review={review}
+        write={write}
+        tooMany={rows.length > MAX_IMPORT_ROWS}
+        onWrite={() => void submitWrite()}
+      />
     </section>
   );
 }
@@ -350,10 +418,11 @@ function EventSelect({
   emptyLabel: string;
   onChange: (value: string) => void;
 }) {
+  const events = currentEvents(useContext(EventsContext));
   return (
     <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className={selectStyle}>
       <option value="">{emptyLabel}</option>
-      {CURRENT_EVENTS.map((event) => (
+      {events.map((event) => (
         <option key={event.id} value={event.id}>
           {event.name}（{event.id}）
         </option>
@@ -365,6 +434,7 @@ function EventSelect({
 
 function EventMapping({ rows, choices, onChoices }: { rows: WashedRow[]; choices: ImportChoices; onChoices: ChoicesChange }) {
   const labels = eventLabelsOf(rows);
+  const hasCurrent = currentEvents(useContext(EventsContext)).length > 0;
   if (labels.length === 0) return null;
 
   function setLabel(label: string, choice: EventChoice | undefined) {
@@ -383,7 +453,7 @@ function EventMapping({ rows, choices, onChoices }: { rows: WashedRow[]; choices
       </h3>
       <p className="mt-1 text-[15px] text-[#46636D]">
         每個舊活動名稱選一次，就會套用到同名的每一筆；個別的列點開後還可以另外改。
-        {CURRENT_EVENTS.length === 0 && "②的現行活動要等連接社團試算表後才會出現，目前只能選「建立為歷史活動」。"}
+        {!hasCurrent && "社團資料庫的②活動目前沒有現行活動，只能選「建立為歷史活動」。"}
       </p>
       <ul className="mt-3 divide-y divide-[#E3EDF0]">
         {labels.map(({ label, count }) => {
@@ -725,12 +795,12 @@ function comparisons(
   return [name, ...spanned, ...others].filter((item) => item.rawShared || item.rawRowSpan || keep(item));
 }
 
-function eventSummary(row: WashedRow, result: RowReview): string {
+function eventSummary(row: WashedRow, result: RowReview, events: ExistingEvent[]): string {
   const label = row.eventLabel.trim() || "（沒有活動）";
   const event = result.event;
   if (!event) return `${label} → 還沒選`;
   if (event.kind === "history") return `${label} → 歷史活動「${event.name}」`;
-  return `${label} → ${CURRENT_EVENTS.find((item) => item.id === event.eventId)?.name ?? event.eventId}`;
+  return `${label} → ${events.find((item) => item.id === event.eventId)?.name ?? event.eventId}`;
 }
 
 function RowItem({
@@ -754,6 +824,7 @@ function RowItem({
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const events = useContext(EventsContext);
   const style = AREA_STYLE[AREA_OF[row.disposition]];
   const title = row.vendorName ?? "（沒有廠商名稱）";
   const unit = result.unitKey?.startsWith("row:") ? review.units.get(result.unitKey) : undefined;
@@ -788,7 +859,7 @@ function RowItem({
             <span className="rounded bg-[#3A2A5E] px-2 py-0.5 text-sm font-semibold text-white">禁止聯絡</span>
           )}
           <span className="text-[15px] text-[#46636D]">
-            {row.contactMethod ?? "聯絡方式待確認"}・{eventSummary(row, result)}・{row.status.label}
+            {row.contactMethod ?? "聯絡方式待確認"}・{eventSummary(row, result, events)}・{row.status.label}
           </span>
           <span className="ml-auto text-sm text-[#5F7C86]">
             第 {row.rowNumber} 列{row.legacyId && `・舊序 ${row.legacyId}`}
@@ -1069,7 +1140,17 @@ function PlanPart({ title, summary, children }: { title: string; summary: string
   );
 }
 
-function PlanPreview({ review }: { review: ImportReview }) {
+function PlanPreview({
+  review,
+  write,
+  tooMany,
+  onWrite,
+}: {
+  review: ImportReview;
+  write: WriteState;
+  tooMany: boolean;
+  onWrite: () => void;
+}) {
   const { plan } = review;
   const stagingRows = plan.staging.append.map((cells) =>
     Object.fromEntries(STAGING_COLUMNS.map((column, index) => [column, cells[index]])),
@@ -1107,13 +1188,36 @@ function PlanPreview({ review }: { review: ImportReview }) {
       >
         {stagingRows.length > 0 ? <SheetTable columns={STAGING_COLUMNS} rows={stagingRows} /> : empty}
       </PlanPart>
-      <div className="flex flex-wrap items-center gap-4 border-t border-[#E3EDF0] px-4 py-4">
-        <button type="button" className={buttonPrimary} disabled aria-describedby="write-disabled">
-          照計畫寫入①②③⑤
-        </button>
-        <p id="write-disabled" className="font-medium text-[#8A6100]">
-          寫入功能尚未開放
+      <div className="space-y-3 border-t border-[#E3EDF0] px-4 py-4">
+        <p className="text-[15px] text-[#8A6100]">
+          匯入舊資料完成前，請不要手動修改社團資料庫試算表。寫入前系統會再讀一次試算表，有變動就整批不寫，請你重新確認。
         </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            className={buttonPrimary}
+            disabled={tooMany || write.kind === "writing" || write.kind === "done"}
+            onClick={onWrite}
+          >
+            {write.kind === "writing" ? "寫入中…" : "照計畫寫入①②③⑤"}
+          </button>
+          {tooMany && (
+            <p className="font-medium text-[#B3261E]">一次最多匯入 {MAX_IMPORT_ROWS} 列，請把檔案分成幾份再匯入。</p>
+          )}
+          {write.kind === "writing" && <p role="status">正在寫進社團的試算表，請不要關閉頁面，也不用重按。</p>}
+        </div>
+        {write.kind === "done" && (
+          <p role="status" className="border-l-4 border-[#2E7D32] bg-[#F3FAF5] px-4 py-3">
+            寫入完成：②新增 {write.counts.events} 個活動、①新增 {write.counts.vendorsCreated} 家廠商、
+            更新 {write.counts.vendorsUpdated} 家、③新增 {write.counts.records} 筆往來紀錄、⑤留底 {write.counts.staging} 筆。
+          </p>
+        )}
+        {write.kind === "error" && (
+          <p role="alert" className="border-l-4 border-[#B3261E] bg-[#FDF3F2] px-4 py-3">
+            {write.message}
+            {write.rows.length > 0 && `（第 ${write.rows.join("、")} 列）`}
+          </p>
+        )}
       </div>
     </section>
   );

@@ -84,7 +84,10 @@ export type SheetRow<C extends string> = Record<C, string | number>;
 
 /** ②「活動狀態」新增的選項：舊資料匯入時補建的活動 */
 export const HISTORY_EVENT_STATUS = "歷史";
-const SOURCE = "Excel 匯入";
+/** ①②③的「資料來源」：帶批次編號，之後才找得到這批寫了哪些列（12/4 定案，為「繼續寫入」鋪路） */
+export function importSourceLabel(batchId: string): string {
+  return `Excel 匯入｜${batchId}`;
+}
 
 export interface ExistingVendor {
   id: string;
@@ -655,7 +658,7 @@ function buildPlan(
       聯絡備註: contactNotes,
       廠商主動要求停止聯絡: stop ? "是" : "否",
       備註: notes,
-      資料來源: SOURCE,
+      資料來源: importSourceLabel(context.batch.batchId),
       最後更新時間: createdAt,
       最後更新人: createdBy,
     });
@@ -682,7 +685,7 @@ function buildPlan(
       企劃書版本: "",
       企劃書連結: "",
       活動狀態: HISTORY_EVENT_STATUS,
-      資料來源: SOURCE,
+      資料來源: importSourceLabel(context.batch.batchId),
       最後更新時間: createdAt,
       最後更新人: createdBy,
     });
@@ -713,7 +716,7 @@ function buildPlan(
       合作承諾: "",
       成果連結: "",
       待補資料: "",
-      資料來源: SOURCE,
+      資料來源: importSourceLabel(context.batch.batchId),
       最後更新時間: createdAt,
       最後更新人: createdBy,
       "現金金額（NTD）": i.cashNtd ?? "",

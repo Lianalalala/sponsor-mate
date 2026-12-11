@@ -34,7 +34,7 @@ const check = (constraint: string): Reject => ({ reject: CHECK, constraint });
 const sheetId = () => `check-sheet-${randomUUID()}`;
 
 /** 建一個測試用的人（Better Auth user）並加進社團 */
-async function addPerson(
+export async function addPerson(
   t: Kysely<Database>, clubId: string,
   options: { role?: "pr_lead" | "member"; verified?: boolean } = {},
 ): Promise<string> {

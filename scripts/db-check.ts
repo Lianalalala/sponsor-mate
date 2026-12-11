@@ -12,6 +12,7 @@ import { completeConnectionIn, reasonForUniqueViolation } from "../lib/club-conn
 import { parseKey } from "../lib/crypto/secret-box.ts";
 import { createDb, isDatabaseConfigured, type Database } from "../lib/db/index.ts";
 import { CheckFailed, checkConcurrency, PROVISIONING_CASES, type Case } from "./db-check-provisioning.ts";
+import { IMPORT_CASES } from "./db-check-import.ts";
 
 if (!isDatabaseConfigured()) {
   console.error("找不到 DATABASE_URL。請確認 .env.local 有設定，並用 npm run db:check 執行。");
@@ -182,6 +183,7 @@ const CASES: Case[] = [
     },
   },
   ...PROVISIONING_CASES,
+  ...IMPORT_CASES,
 ];
 
 /** 執行一次應該違反唯一性的操作，確認 reasonForUniqueViolation 認得出是哪一條規則 */

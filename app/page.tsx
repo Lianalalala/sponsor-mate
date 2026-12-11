@@ -91,7 +91,9 @@ function ClubSpreadsheet({ panel }: { panel: SpreadsheetPanel }) {
     return (
       <a href={panel.url} target="_blank" rel="noopener noreferrer" className={`block ${box} hover:border-[#0F5C73]`}>
         <span className="font-medium">開啟社團資料庫</span>
-        <span className="mt-1 block text-sm text-[#46636D]">Google 試算表，存在社團帳號的雲端硬碟（另開分頁）</span>
+        <span className="mt-1 block text-sm text-[#46636D]">
+          Google 試算表，存在社團帳號的雲端硬碟（另開分頁）。匯入舊資料完成前，請不要手動修改這份試算表。
+        </span>
       </a>
     );
   }

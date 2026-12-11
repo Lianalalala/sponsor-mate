@@ -71,7 +71,30 @@ export interface Database {
     resolved_by: string | null;
     resolved_at: Date | null;
   };
+  /** 匯入舊資料的批次紀錄（lib/import）；同一社團同時只能有一批寫入中或等核對 */
+  import_batch: {
+    id: Generated<string>;
+    club_id: string;
+    /** 例如 IMP-20261204-153000 */
+    batch_id: string;
+    spreadsheet_id: string;
+    status: Generated<ImportBatchStatus>;
+    /** 最後確認寫好的一步 */
+    step: Generated<ImportBatchStep>;
+    row_count: number;
+    review_reason: string | null;
+    requested_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+    completed_at: Date | null;
+    resolution_note: string | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+  };
 }
+
+export type ImportBatchStatus = "in_progress" | "needs_review" | "completed" | "released";
+export type ImportBatchStep = "reserved" | "events" | "vendors_create" | "vendors_update" | "records" | "staging";
 
 export type ProvisioningStatus = "in_progress" | "needs_review" | "completed" | "released";
 export type ProvisioningEvidence = "file_complete" | "file_deleted" | "not_found_after_wait";

@@ -79,19 +79,19 @@ function text(value: unknown, max: number): string {
   return value;
 }
 
-type Trx = Transaction<Database>;
+export type Trx = Transaction<Database>;
 
 /**
  * 已在交易裡（例如 db:check）就直接用，否則開一個新交易。
  * snapshot：交易裡的每次查詢都看同一個時間點的資料（只讀時用）
  */
-function inTransaction<T>(db: Kysely<Database>, fn: (trx: Trx) => Promise<T>, snapshot = false): Promise<T> {
+export function inTransaction<T>(db: Kysely<Database>, fn: (trx: Trx) => Promise<T>, snapshot = false): Promise<T> {
   if (db.isTransaction) return fn(db as Trx);
   return (snapshot ? db.transaction().setIsolationLevel("repeatable read") : db.transaction()).execute(fn);
 }
 
 /** 鎖住社團那一列；之後的檢查和寫入在交易結束前不會被別的請求插隊 */
-async function lockClub(trx: Trx, clubId: string) {
+export async function lockClub(trx: Trx, clubId: string) {
   return trx
     .selectFrom("club")
     .select(["id", "name", "spreadsheet_id"])
@@ -101,7 +101,7 @@ async function lockClub(trx: Trx, clubId: string) {
 }
 
 /** userId 必須是這個社團的公關長，而且登入的 Google Email 已驗證 */
-async function assertPrLead(trx: Trx, userId: string, clubId: string): Promise<void> {
+export async function assertPrLead(trx: Trx, userId: string, clubId: string): Promise<void> {
   const found = await sql<{ ok: number }>`
     select 1 as ok from "user" u
     join club_member m on m.email = lower(btrim(u.email))
