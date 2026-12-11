@@ -3,8 +3,8 @@
 對應 Notion「Sheets 讀寫（資料存取層 Data Access Layer）」：
 https://app.notion.com/p/3fb2685d187981b199e0cf6a5a3c0bd8
 
-這是尚未接上網頁的內部 HTTP 元件，不代表 Sheets DAL 任務已完成。
-應用程式從 `lib/sheets/index.ts` 匯入；`server-only` 防止該入口進入 Client Component。
+HTTP 底層由 `lib/sheets/index.ts` 匯入；`server-only` 防止該入口進入 Client Component。
+正式安全讀取使用下述 `lib/sheets/connection.ts`；寫入 DAL 與完整 E2E 尚未驗收。
 `transport.ts` 是供入口和離線測試使用的內部實作，不能由前端匯入。
 
 - `readValues(range)`：讀取 A1 範圍，保留中間空列與 Google 回傳的儲存格型別。
@@ -12,6 +12,60 @@ https://app.notion.com/p/3fb2685d187981b199e0cf6a5a3c0bd8
 - 每次呼叫重新取得 access token；停用快取，不自動重試，不回傳憑證或 Google 錯誤內文。
 - 寫入超時、連線中斷、5xx 或成功回應不完整時，回報 `writeOutcome: "unknown"`；
   先核對實際結果，不能直接重送。這不構成去重或跨請求的重入保護。
+
+## 正式 SheetsConnection：安全讀取
+
+`lib/sheets/connection.ts` 是 `server-only` 正式入口，沿用現有接口：
+
+1. `getCurrentUser(headers)` 由 Better Auth 驗證 Session，再從 Neon `club_member` 查社團及角色；
+   未驗證 Email 不取得成員資格。允許既有 `member`、`pr_lead` 查閱，沒有社團或有效角色就拒絕。
+2. `readClubSheetBinding(clubId)` 以參數化查詢讀取該社團 `club.id`、`club.spreadsheet_id`；
+   不使用 request query、body 或自報角色 header 決定社團。找不到社團與 ID 為 null 分開處理。
+3. 只有有綁定且已授權時，才使用 `getClubTokenProvider().getAccessToken(clubId)` 與
+   既有 `createSheetsClient()`。每次讀取前重查成員資格與綁定；若已撤權、換社團或換 ID，停止使用舊連線。
+
+```ts
+// 僅限 Route Handler、Server Component 或其他伺服器 DAL；不可放進 Client Component。
+import { getSheetsConnectionStatus } from "@/lib/sheets/connection";
+
+const result = await getSheetsConnectionStatus(request.headers);
+// result 只有固定 status；不包含 token、spreadsheetId、社團資料或 Google 錯誤內文。
+```
+
+- `getSheetsConnection(headers)` 回傳 `{ status: "ready", client }` 或固定失敗狀態。
+  此處的 ready 表示已解析可信身分與綁定；真正取得 token／Google 讀取發生在 `client.readValues(range)`。
+  `client` 只有讀取能力，不暴露 `appendRows`、憑證或 ID；讀取失敗拋出只含固定 status 的 `SheetsConnectionError`。
+  呼叫端仍須依業務用途限制範圍與回傳欄位，不能直接把完整資料列回傳給成員。
+- `getSheetsConnectionStatus(headers)` 才會實際讀取並核對五頁 `'<正式分頁名>'!1:1`，
+  完整欄位名稱、順序與欄數一律引用 `SHEET_DEFINITIONS`，不複製清單。不讀第 2 列或第 3 列起的資料。
+- 最小操作入口為登入後 `GET /api/club/sheets/status`，不接受任何 query 參數；
+  JSON 僅有 `{ "status": "ready" }` 等固定狀態。回應為 `private, no-store` 並 `Vary: Cookie`，不快取社團結果。
+  本輪只測注入依賴；實際開啟此 API 會讀取設定的 Neon／Google，需另行授權的受控 E2E 才操作。
+
+| 狀態 | HTTP | 意義 |
+| --- | --- | --- |
+| `ready` | 200 | 狀態 API 已讀回並核對五頁標題 |
+| `needs_setup` | 200 | 授權社團存在但尚未綁定；不取 token、不讀 Google、不嘗試建表 |
+| `not_signed_in` | 401 | 沒有有效登入 |
+| `no_club`／`forbidden` | 403 | 無社團、角色不符、社團不一致或綁定已變更 |
+| `authorization_required` | 409 | 社團未授權／授權失效／權限不足，或 Google 拒絕存取；不宣稱每個 403 都是 token 過期 |
+| `schema_mismatch` | 409 | 標題缺少、多出、名稱或順序不符；不自動修表 |
+| `read_failed` | 502 | Google 讀取失敗、逾時或回應無法解析 |
+| `not_configured`／`database_error`／`unavailable` | 503 | 設定不足、綁定查詢錯誤，或 Session／成員／授權暫不可用 |
+
+`connection-core.ts` 是供正式接線與離線測試共用的內部流程；`connection-db.ts` 是正式 Kysely 查詢，
+沒有記憶體版 production adapter、環境測試開關或公開模擬 API。核心不記錄原始例外、SQL、token 或儲存格。
+Google 回授權錯誤只清掉該社團 provider 的記憶體快取，不更動資料表、撤銷授權或自動重試。
+重新連接仍受 D-029 限制，這裡不新增重連路徑。
+
+讀取器應每個 request 重新取得，不能跨 request 快取或交給前端。重查可擋下已觀察到的成員／綁定變更，
+但 Neon 查詢與 Google 讀取不是同一筆交易，不能保證讀取當下並行撤權的原子性。
+OAuth provider 的既有 token 快取與 Google 撤銷傳播也仍有時間差；不宣稱即時撤銷保證。
+
+建表 adapter 只要成功保存同一個 `club.spreadsheet_id`，下一次讀取就能使用；
+本流程不依賴建表作業表，不讀半成品 ID，不執行 migration 或推定建表已完成。
+真正 E2E 尚需：受控 Neon dev 的既有表與測試成員、可用的個人 Session／社團 OAuth、
+同一社團已完成且可由 `drive.file` 存取的五頁試算表，以及另行授權。
 
 ## 建立社團資料庫試算表（D-013）
 
