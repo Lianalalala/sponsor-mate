@@ -5,6 +5,8 @@
 //   npm run db:seed-members -- --apply   真的執行
 //
 // 只在本機對 Neon dev branch 跑。跑完就可以把 .env.local 裡這兩個變數刪掉，程式已經不讀它們了。
+// 正式資料庫（Neon main）不要跑這支：正式社團不叫「開發測試社團」。正式的公關長是在網站上
+// 按「連接社團帳號」時，由 lib/club-connect/complete.ts 建立社團並把自己設成公關長，不需要先匯入。
 // 只新增，不改、不刪；可以重複跑，已經在名單裡的人會跳過。終端機只顯示部分 email。
 
 import { createDb, isDatabaseConfigured } from "../lib/db/index.ts";

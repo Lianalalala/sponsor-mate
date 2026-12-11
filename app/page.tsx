@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getCurrentUser } from "@/lib/current-member";
+import BrandLogo from "./components/brand-logo";
 import { SignOut } from "./sign-out";
 
 // 開始頁（12/11，版型參考 Attio 首頁）。所有人都看得到；「免費開始」「登入」一律先到登入頁 /onboarding。
@@ -24,8 +25,8 @@ export default async function Landing(props: PageProps<"/">) {
     <div className="min-h-screen bg-cream text-ink">
       <header className="border-b border-line bg-cream">
         <nav className="mx-auto flex max-w-6xl items-center gap-8 px-6 py-4">
-          <Link href="/" className="text-lg font-medium text-rose">
-            最強一人公關部
+          <Link href="/" aria-label="Sponsor Mate 最強一人公關部，回首頁">
+            <BrandLogo />
           </Link>
           <div className="hidden gap-6 text-ink-muted sm:flex">
             <a href="#features" className="hover:text-ink">功能</a>

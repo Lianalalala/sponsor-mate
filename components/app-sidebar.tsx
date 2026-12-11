@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { BrandMark } from "@/app/components/brand-logo";
 import type { MemberRole } from "@/lib/members";
 
 // 共用的左側邊欄：公關長和組員看到不同的選單（D-034）。
@@ -18,14 +19,13 @@ const NAV: Record<MemberRole, NavItem[]> = {
   pr_lead: [
     { href: "/dashboard", label: "首頁" },
     { href: "/progress", label: "組員進度" },
-    { href: "/vendors", label: "廠商" },
     { href: "/activities", label: "活動" },
+    { href: "/workspace", label: "資料查詢" },
     { href: "/members", label: "成員與權限" },
   ],
   member: [
     { href: "/work", label: "我的工作" },
-    { href: "/vendors", label: "廠商" },
-    { href: "/activities", label: "活動" },
+    { href: "/workspace", label: "資料查詢" },
   ],
 };
 
@@ -48,7 +48,7 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
     >
       <div className="flex items-baseline justify-between gap-3 px-2 md:block">
         <div>
-          <Link href="/dashboard" className="text-[17px] font-medium tracking-tight text-rose">最強一人公關部</Link>
+          <Link href="/dashboard" className="flex items-center gap-2"><BrandMark size={28} /><span className="text-[17px] font-medium tracking-tight text-ink">Sponsor Mate</span></Link>
           <div className="mt-0.5 text-[13px] text-ink-muted">{clubName}</div>
         </div>
         {/* 手機版：名字放在右上角 */}

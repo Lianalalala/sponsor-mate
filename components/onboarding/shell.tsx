@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import BrandLogo from "@/app/components/brand-logo";
 import { LEAD_STEPS, stepNumber, type OnboardingStep } from "@/lib/onboarding/steps";
 
 /**
@@ -29,7 +30,7 @@ export default function OnboardingShell({
         <div className="h-[3px] bg-rose transition-all" style={{ width: `${percent}%` }} />
       </div>
       <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
-        <p className="text-center text-lg font-medium text-rose">最強一人公關部</p>
+        <div className="flex justify-center"><BrandLogo /></div>
         <div className="mt-6 grid overflow-hidden rounded-2xl border border-line bg-white md:grid-cols-[1.1fr_1fr]">
           <section className="px-6 py-8 sm:px-10 sm:py-12">
             {back && (
