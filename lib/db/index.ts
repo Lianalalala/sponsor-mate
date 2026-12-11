@@ -27,6 +27,8 @@ export interface Database {
     created_at: CreatedAt;
     /** D-034：開放所有組員自己審核並寄信（預設關） */
     members_can_send: Generated<boolean>;
+    /** 系統在社團雲端硬碟建的「最強一人公關部」資料夾 */
+    drive_folder_id: string | null;
   };
   club_member: {
     id: Generated<string>;
@@ -83,6 +85,64 @@ export interface Database {
     created_at: CreatedAt;
     updated_at: CreatedAt;
   };
+  /** 一封信一列（D-032 暫定）；vendor_id、activity_id 是社團試算表上的 ID */
+  mail_draft: {
+    id: Generated<string>;
+    club_id: string;
+    vendor_id: string;
+    activity_id: string;
+    current_revision: number;
+    /** 目前有效的核准；跟 approved_digest 同時有值或同時為 null */
+    approved_revision: number | null;
+    approved_digest: string | null;
+    created_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+  };
+  /** 每一版一列，存了就不能改 */
+  mail_draft_revision: {
+    draft_id: string;
+    club_id: string;
+    revision: number;
+    /** lib/mail-storage 的 serializeDraftVersion 產生的原文，必須原樣保存 */
+    content: string;
+    digest: string;
+    created_by: string;
+    created_at: CreatedAt;
+  };
+  /** 每個審核動作一列，只新增、不修改 */
+  mail_review_event: {
+    id: Generated<string>;
+    draft_id: string;
+    revision: number;
+    /** 草稿版本的指紋 */
+    digest: string;
+    action: MailReviewAction;
+    /** 只有系統自動失效時是 null */
+    actor: string | null;
+    note: string | null;
+    created_at: CreatedAt;
+  };
+  /** 每按一次寄出一列 */
+  mail_send_attempt: {
+    id: Generated<string>;
+    club_id: string;
+    draft_id: string;
+    revision: number;
+    digest: string;
+    status: Generated<MailSendStatus>;
+    message_id_header: string;
+    gmail_message_id: string | null;
+    /** 只能放固定代碼與固定說明，不能放 token 或信件全文 */
+    error_code: string | null;
+    error_summary: string | null;
+    requested_by: string;
+    started_at: CreatedAt;
+    finished_at: Date | null;
+    resolution: MailSendResolution | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+  };
   import_batch: {
     id: Generated<string>;
     club_id: string;
@@ -109,6 +169,10 @@ export type ImportBatchStep = "reserved" | "events" | "vendors_create" | "vendor
 
 export type ProvisioningStatus = "in_progress" | "needs_review" | "completed" | "released";
 export type ProvisioningEvidence = "file_complete" | "file_deleted" | "not_found_after_wait";
+
+export type MailReviewAction = "submit" | "approve" | "reject" | "invalidate";
+export type MailSendStatus = "sending" | "sent" | "failed" | "unknown";
+export type MailSendResolution = "confirmed_sent" | "confirmed_not_sent";
 
 export type ConnectionState = "active" | "revoked" | "invalid";
 

@@ -29,7 +29,7 @@ describe("migration 名稱", () => {
 describe("建表（up）", () => {
   it("依序建立社團三張表，再建立建表作業紀錄", async () => {
     const tables = (await sqlOf("up")).flatMap((s) => s.match(/^create table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch", "user_profile"]);
+    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch", "user_profile", "mail_draft", "mail_draft_revision", "mail_review_event", "mail_send_attempt"]);
   });
 
   it("club：id、名稱、建立時間", async () => {
@@ -121,6 +121,35 @@ describe("建表（up）", () => {
 describe("還原（down）", () => {
   it("反過來刪：先刪建表作業紀錄，最後刪 club", async () => {
     const dropped = (await sqlOf("down")).flatMap((s) => s.match(/^drop table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(dropped, ["user_profile", "import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
+    assert.deepEqual(dropped, ["mail_send_attempt", "mail_review_event", "mail_draft_revision", "mail_draft", "user_profile", "import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
+  });
+});
+
+describe("寄信四張表", () => {
+  it("草稿全文存 text，不用 jsonb（jsonb 會重排欄位，指紋就對不上）", async () => {
+    const sql = createStatement(await sqlOf("up"), "mail_draft_revision");
+    assert.match(sql, /"content" text not null/);
+    assert.match(sql, /encode\(sha256\(convert_to\(content, 'UTF8'\)\), 'hex'\)/);
+  });
+
+  it("同一封信最多一列寄送中、結果不明、已寄出（已寄出也算，避免重複寄信）", async () => {
+    const index = (await sqlOf("up")).find((s) => s.includes("mail_send_attempt_one_open_or_sent"));
+    assert.match(index ?? "", /unique index .* \(draft_id\) where status in \('sending', 'unknown', 'sent'\)/);
+  });
+
+  it("登記寄送前由資料庫檢查核准", async () => {
+    const all = (await sqlOf("up")).join("\n");
+    assert.match(all, /before insert on mail_send_attempt .* mail_send_attempt_require_approval\(\)/);
+  });
+
+  it("寄送紀錄沒有存 token 或信件全文的欄位", async () => {
+    const sql = createStatement(await sqlOf("up"), "mail_send_attempt");
+    assert.doesNotMatch(sql, /"\w*(token|body|content|subject)\w*" text/);
+  });
+
+  it("還原時建立的 function 都有刪掉", async () => {
+    const created = (await sqlOf("up")).flatMap((s) => s.match(/^create function (\w+)/)?.[1] ?? []);
+    const dropped = (await sqlOf("down")).flatMap((s) => s.match(/^drop function (\w+)/)?.[1] ?? []);
+    assert.deepEqual(dropped.sort(), created.sort());
   });
 });

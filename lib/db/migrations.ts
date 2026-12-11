@@ -402,4 +402,293 @@ $$`.execute(db);
       await db.schema.alterTable("club").dropColumn("members_can_send").execute();
     },
   },
+  // 系統在社團雲端硬碟建的「最強一人公關部」資料夾（12/11）。活動的企劃書放在它底下；
+  // 社團可以把這個資料夾拖到雲端硬碟的其他位置，系統仍存取得到（drive.file 權限跟著檔案走）
+  "2026-12-11-007-club-drive-folder": {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable("club").addColumn("drive_folder_id", "text").execute();
+      await db.schema
+        .alterTable("club")
+        .addCheckConstraint("club_drive_folder_id_format", sql`drive_folder_id ~ '^[A-Za-z0-9_-]+$'`)
+        .execute();
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.alterTable("club").dropColumn("drive_folder_id").execute();
+    },
+  },
+  // 寄信模組四張表（D-032 暫定，12/4）：處理中的草稿全文、版本、審核事件存 Neon。
+  "2026-12-11-008-mail-tables": {
+    async up(db: Kysely<unknown>) {
+      // 草稿：一封信一列
+      await db.schema
+        .createTable("mail_draft")
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("club_id", "uuid", (col) => col.notNull().references("club.id").onDelete("cascade"))
+        // 社團試算表上的 ID，不在 Neon，所以不設外鍵
+        .addColumn("vendor_id", "text", (col) => col.notNull())
+        .addColumn("activity_id", "text", (col) => col.notNull())
+        .addColumn("current_revision", "integer", (col) => col.notNull())
+        // 目前有效的核准；沒有核准時兩欄都是空的
+        .addColumn("approved_revision", "integer")
+        .addColumn("approved_digest", "text")
+        // 操作人是 Better Auth 的 user id。不設外鍵：人被移除後紀錄仍要保留（下面各表相同）
+        .addColumn("created_by", "text", (col) => col.notNull())
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        // 讓其他表能用（草稿, 社團）一起參照，避免掛到別的社團
+        .addUniqueConstraint("mail_draft_id_club_key", ["id", "club_id"])
+        .addCheckConstraint("mail_draft_vendor_id_present", sql`btrim(vendor_id) <> ''`)
+        .addCheckConstraint("mail_draft_activity_id_present", sql`btrim(activity_id) <> ''`)
+        .addCheckConstraint("mail_draft_created_by_present", sql`btrim(created_by) <> ''`)
+        .addCheckConstraint("mail_draft_current_revision_positive", sql`current_revision >= 1`)
+        // 核准的版本和指紋：要嘛都空，要嘛都有值
+        .addCheckConstraint(
+          "mail_draft_approval_complete",
+          sql`(approved_revision is null) = (approved_digest is null)`,
+        )
+        // 改了信（版本 +1）卻忘了清掉舊核准，資料庫會拒絕
+        .addCheckConstraint(
+          "mail_draft_approval_is_current",
+          sql`approved_revision is null or approved_revision = current_revision`,
+        )
+        .execute();
+
+      // 草稿版本：每一版一列，存了就不能改
+      await db.schema
+        .createTable("mail_draft_revision")
+        .addColumn("draft_id", "uuid", (col) => col.notNull())
+        .addColumn("club_id", "uuid", (col) => col.notNull())
+        .addColumn("revision", "integer", (col) => col.notNull())
+        // lib/mail-storage 的 serializeDraftVersion 產生的原文。
+        // 用 text 不用 jsonb：jsonb 會重排欄位，讀出來就跟指紋對不上
+        .addColumn("content", "text", (col) => col.notNull())
+        .addColumn("digest", "text", (col) => col.notNull())
+        .addColumn("created_by", "text", (col) => col.notNull())
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addPrimaryKeyConstraint("mail_draft_revision_pkey", ["draft_id", "revision"])
+        // 讓核准、審核事件、寄送能同時參照版本和指紋
+        .addUniqueConstraint("mail_draft_revision_digest_key", ["draft_id", "revision", "digest"])
+        .addForeignKeyConstraint(
+          "mail_draft_revision_draft_fkey",
+          ["draft_id", "club_id"],
+          "mail_draft",
+          ["id", "club_id"],
+          (fk) => fk.onDelete("cascade"),
+        )
+        .addCheckConstraint("mail_draft_revision_positive", sql`revision >= 1`)
+        .addCheckConstraint("mail_draft_revision_created_by_present", sql`btrim(created_by) <> ''`)
+        .addCheckConstraint("mail_draft_revision_digest_format", sql`digest ~ '^[0-9a-f]{64}$'`)
+        // 資料庫自己重算一次 SHA-256
+        .addCheckConstraint(
+          "mail_draft_revision_digest_matches",
+          sql`digest = encode(sha256(convert_to(content, 'UTF8')), 'hex')`,
+        )
+        // 內容裡寫的格式、社團、草稿、版本要跟這一列相同。缺欄位會得到 null，
+        // 而 check 遇到 null 會放行，所以用 coalesce 當成不符
+        .addCheckConstraint(
+          "mail_draft_revision_content_matches",
+          sql`coalesce(content::json ->> 'schemaVersion' = '1' and content::json ->> 'kind' = 'draft_version' and content::json #>> '{draft,clubId}' = club_id::text and content::json #>> '{draft,id}' = draft_id::text and content::json #>> '{draft,revision}' = revision::text, false)`,
+        )
+        .execute();
+
+      // 草稿和第一版互相參照，所以目前版本等交易結束才檢查
+      await sql`alter table mail_draft add constraint mail_draft_current_revision_fkey foreign key (id, current_revision) references mail_draft_revision (draft_id, revision) deferrable initially deferred`.execute(db);
+      await sql`alter table mail_draft add constraint mail_draft_approved_revision_fkey foreign key (id, approved_revision, approved_digest) references mail_draft_revision (draft_id, revision, digest)`.execute(db);
+      await db.schema.createIndex("mail_draft_club_idx").on("mail_draft").column("club_id").execute();
+
+      // 審核事件：每個動作一列，只新增、不修改
+      await db.schema
+        .createTable("mail_review_event")
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("draft_id", "uuid", (col) => col.notNull())
+        .addColumn("revision", "integer", (col) => col.notNull())
+        // 草稿版本的指紋，不是審核事件檔案的指紋
+        .addColumn("digest", "text", (col) => col.notNull())
+        .addColumn("action", "text", (col) => col.notNull())
+        // 系統自動失效時是空的
+        .addColumn("actor", "text")
+        .addColumn("note", "text")
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addForeignKeyConstraint(
+          "mail_review_event_revision_fkey",
+          ["draft_id", "revision", "digest"],
+          "mail_draft_revision",
+          ["draft_id", "revision", "digest"],
+          (fk) => fk.onDelete("cascade"),
+        )
+        .addCheckConstraint(
+          "mail_review_event_action_valid",
+          sql`action in ('submit', 'approve', 'reject', 'invalidate')`,
+        )
+        .addCheckConstraint(
+          "mail_review_event_actor_present",
+          sql`case when actor is null then action = 'invalidate' else btrim(actor) <> '' end`,
+        )
+        .execute();
+      await db.schema
+        .createIndex("mail_review_event_draft_idx")
+        .on("mail_review_event")
+        .columns(["draft_id", "created_at"])
+        .execute();
+
+      // 寄送：每按一次寄出一列
+      await db.schema
+        .createTable("mail_send_attempt")
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("club_id", "uuid", (col) => col.notNull())
+        .addColumn("draft_id", "uuid", (col) => col.notNull())
+        .addColumn("revision", "integer", (col) => col.notNull())
+        .addColumn("digest", "text", (col) => col.notNull())
+        .addColumn("status", "text", (col) => col.notNull().defaultTo("sending"))
+        // 我們寄出前自己產生的 Message-ID
+        .addColumn("message_id_header", "text", (col) => col.notNull().unique())
+        // Gmail 回傳的 ID
+        .addColumn("gmail_message_id", "text", (col) => col.unique())
+        // 只能放固定代碼與固定說明，不能放 token 或信件全文
+        .addColumn("error_code", "text")
+        .addColumn("error_summary", "text")
+        .addColumn("requested_by", "text", (col) => col.notNull())
+        .addColumn("started_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("finished_at", "timestamptz")
+        // 結果不明時，由人確認到底有沒有寄出
+        .addColumn("resolution", "text")
+        .addColumn("resolved_by", "text")
+        .addColumn("resolved_at", "timestamptz")
+        .addForeignKeyConstraint(
+          "mail_send_attempt_draft_fkey",
+          ["draft_id", "club_id"],
+          "mail_draft",
+          ["id", "club_id"],
+          (fk) => fk.onDelete("cascade"),
+        )
+        .addForeignKeyConstraint(
+          "mail_send_attempt_revision_fkey",
+          ["draft_id", "revision", "digest"],
+          "mail_draft_revision",
+          ["draft_id", "revision", "digest"],
+          (fk) => fk.onDelete("cascade"),
+        )
+        .addCheckConstraint("mail_send_attempt_status_valid", sql`status in ('sending', 'sent', 'failed', 'unknown')`)
+        // 不能有空白或換行，避免被塞進其他信件標頭
+        .addCheckConstraint(
+          "mail_send_attempt_message_id_format",
+          sql`message_id_header ~ '^<[^<>@[:space:]]+@[^<>@[:space:]]+>$' and length(message_id_header) <= 255`,
+        )
+        .addCheckConstraint(
+          "mail_send_attempt_gmail_id_only_sent",
+          sql`gmail_message_id is null or (status = 'sent' and btrim(gmail_message_id) <> '')`,
+        )
+        // coalesce：resolution 是空的時候要當成「沒有確認」，不能讓 null 放行
+        .addCheckConstraint(
+          "mail_send_attempt_sent_has_evidence",
+          sql`status <> 'sent' or gmail_message_id is not null or coalesce(resolution = 'confirmed_sent', false)`,
+        )
+        .addCheckConstraint(
+          "mail_send_attempt_finished_matches_status",
+          sql`(status in ('sent', 'failed')) = (finished_at is not null)`,
+        )
+        .addCheckConstraint(
+          "mail_send_attempt_resolution_complete",
+          sql`(resolution is null and resolved_by is null and resolved_at is null) or (resolution is not null and resolved_by is not null and btrim(resolved_by) <> '' and resolved_at is not null)`,
+        )
+        .addCheckConstraint(
+          "mail_send_attempt_resolution_matches_status",
+          sql`resolution is null or (resolution = 'confirmed_sent' and status = 'sent') or (resolution = 'confirmed_not_sent' and status = 'failed')`,
+        )
+        .addCheckConstraint("mail_send_attempt_requested_by_present", sql`btrim(requested_by) <> ''`)
+        .addCheckConstraint("mail_send_attempt_error_code_format", sql`error_code ~ '^[a-z0-9_]{1,64}$'`)
+        .addCheckConstraint("mail_send_attempt_error_summary_short", sql`length(error_summary) <= 200`)
+        .execute();
+
+      // 同一封信最多一列「寄送中、結果不明、已寄出」，只有失敗才能再寄
+      await sql`create unique index mail_send_attempt_one_open_or_sent on mail_send_attempt (draft_id) where status in ('sending', 'unknown', 'sent')`.execute(db);
+      // 計算每日額度用
+      await db.schema
+        .createIndex("mail_send_attempt_club_started_idx")
+        .on("mail_send_attempt")
+        .columns(["club_id", "started_at"])
+        .execute();
+      // 找出寄送中超過 5 分鐘的列用
+      await sql`create index mail_send_attempt_sending_idx on mail_send_attempt (started_at) where status = 'sending'`.execute(db);
+
+      // ── trigger：資料庫在新增、修改、刪除前自動檢查 ──
+
+      // 不能修改
+      await sql`
+create function mail_reject_update() returns trigger language plpgsql as $$
+begin
+  raise exception '% rows cannot be updated', tg_table_name using errcode = 'restrict_violation';
+end
+$$`.execute(db);
+      // 不能直接刪；刪社團時由外鍵連帶刪除（trigger 深度 2 以上）可以
+      await sql`
+create function mail_reject_direct_delete() returns trigger language plpgsql as $$
+begin
+  if pg_trigger_depth() < 2 then
+    raise exception '% rows cannot be deleted directly', tg_table_name using errcode = 'restrict_violation';
+  end if;
+  return old;
+end
+$$`.execute(db);
+      // 登記寄送時，版本和指紋必須是目前的核准。鎖住草稿列，避免檢查的同時有人改信
+      await sql`
+create function mail_send_attempt_require_approval() returns trigger language plpgsql as $$
+begin
+  perform 1 from mail_draft
+    where id = new.draft_id and approved_revision = new.revision and approved_digest = new.digest
+    for share;
+  if not found then
+    raise exception 'draft revision is not approved'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_approved';
+  end if;
+  return new;
+end
+$$`.execute(db);
+      // 登記後不能換成別的信或版本，否則等於繞過核准；狀態也只能往前走，
+      // 已寄出、失敗是最終結果，不能改回寄送中
+      await sql`
+create function mail_send_attempt_guard_update() returns trigger language plpgsql as $$
+begin
+  if (new.id, new.club_id, new.draft_id, new.revision, new.digest, new.message_id_header, new.requested_by, new.started_at)
+     is distinct from
+     (old.id, old.club_id, old.draft_id, old.revision, old.digest, old.message_id_header, old.requested_by, old.started_at) then
+    raise exception 'send attempt identity cannot change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_identity_fixed';
+  end if;
+  if new.status <> old.status and not (
+    (old.status = 'sending' and new.status in ('sent', 'failed', 'unknown')) or
+    (old.status = 'unknown' and new.status in ('sent', 'failed'))
+  ) then
+    raise exception 'invalid send status change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_status_change';
+  end if;
+  return new;
+end
+$$`.execute(db);
+
+      for (const table of ["mail_draft_revision", "mail_review_event"]) {
+        await sql`create trigger ${sql.ref(`${table}_no_update`)} before update on ${sql.table(table)} for each row execute function mail_reject_update()`.execute(db);
+      }
+      for (const table of ["mail_draft", "mail_draft_revision", "mail_review_event", "mail_send_attempt"]) {
+        await sql`create trigger ${sql.ref(`${table}_no_delete`)} before delete on ${sql.table(table)} for each row execute function mail_reject_direct_delete()`.execute(db);
+        await sql`create trigger ${sql.ref(`${table}_no_truncate`)} before truncate on ${sql.table(table)} for each statement execute function mail_reject_direct_delete()`.execute(db);
+      }
+      await sql`create trigger mail_send_attempt_approved before insert on mail_send_attempt for each row execute function mail_send_attempt_require_approval()`.execute(db);
+      await sql`create trigger mail_send_attempt_guard before update on mail_send_attempt for each row execute function mail_send_attempt_guard_update()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.alterTable("mail_draft").dropConstraint("mail_draft_current_revision_fkey").execute();
+      await db.schema.alterTable("mail_draft").dropConstraint("mail_draft_approved_revision_fkey").execute();
+      await db.schema.dropTable("mail_send_attempt").execute();
+      await db.schema.dropTable("mail_review_event").execute();
+      await db.schema.dropTable("mail_draft_revision").execute();
+      await db.schema.dropTable("mail_draft").execute();
+      await sql`drop function mail_send_attempt_guard_update()`.execute(db);
+      await sql`drop function mail_send_attempt_require_approval()`.execute(db);
+      await sql`drop function mail_reject_direct_delete()`.execute(db);
+      await sql`drop function mail_reject_update()`.execute(db);
+    },
+  },
 };

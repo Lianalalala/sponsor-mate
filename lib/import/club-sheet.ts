@@ -3,6 +3,7 @@
 // 試算表 ID 一律從資料庫的 club.spreadsheet_id 查，不接受前端指定；token 用社團帳號的，不用個人登入的。
 
 import { getClubTokenProvider } from "../club-connect/deps.ts";
+import { retryOnExpiredToken } from "../club-connect/fresh-token.ts";
 import type { CurrentUser } from "../current-member.ts";
 import { getDb } from "../db/index.ts";
 import { createSheetsClient, SheetsError } from "../sheets/index.ts";
@@ -25,10 +26,11 @@ export async function openClubSheet(user: CurrentUser & { clubId: string }): Pro
   if (!spreadsheetId) return { status: "no_spreadsheet" };
   const provider = getClubTokenProvider();
   if (!provider) return { status: "not_configured" };
-  const client = createSheetsClient({
+  // Google 回 401 時換新的 access token 重試一次（lib/club-connect/fresh-token.ts）
+  const client = retryOnExpiredToken(user.clubId, createSheetsClient({
     spreadsheetId,
     getAccessToken: () => provider.getAccessToken(user.clubId),
-  });
+  }));
   return { status: "ok", client, spreadsheetId };
 }
 
