@@ -67,9 +67,16 @@ describe("建表作業：輸入不對時，連資料庫都不碰", () => {
   it("解除時沒寫說明 → 拒絕", async () => {
     const { db, queries } = fakeDb();
     await rejectsWith(
-      releaseProvisioning(db, { clubId: CLUB, operationId: OP, resolvedBy: "dev", note: " ", evidence: "not_found_after_wait" }),
+      releaseProvisioning(db, { clubId: CLUB, operationId: OP, resolvedBy: "dev", note: " ", evidence: "file_deleted", spreadsheetId: "sheet" }),
       "invalid_input",
     );
+    assert.deepEqual(queries, []);
+  });
+
+  it("S07：不知道 ID、只說「等過仍查不到」→ 拒絕，不碰資料庫", async () => {
+    const { db, queries } = fakeDb();
+    const legacy = { clubId: CLUB, operationId: OP, resolvedBy: "dev", note: "等了 10 分鐘 Drive 查不到", evidence: "not_found_after_wait" };
+    await rejectsWith(releaseProvisioning(db, legacy as unknown as Parameters<typeof releaseProvisioning>[1]), "invalid_input");
     assert.deepEqual(queries, []);
   });
 

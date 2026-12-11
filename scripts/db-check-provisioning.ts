@@ -334,28 +334,23 @@ export const PROVISIONING_CASES: Case[] = [
     },
   },
   {
+    // S07（12/11）：「等過仍查不到」不再能解除，不管有沒有已知 ID、等了多久
     name: "核對｜拒絕：有已知 ID 卻說「查不到檔案」",
     expect: "accept",
     run: async (t, c) => {
       const id = sheetId();
       const op = await insertOp(t, c, { status: "needs_review", review_reason: "binding_unconfirmed", spreadsheet_id: id, stage: "save", created_at: elevenMinutesAgo() });
-      await expectStoreError(() => releaseProvisioning(t, { ...resolveBase(c, op), evidence: "not_found_after_wait" }), "invalid_state");
+      await expectStoreError(() => releaseProvisioning(t, { ...resolveBase(c, op), evidence: "not_found_after_wait" } as never), "invalid_input");
     },
   },
   {
-    name: "核對｜拒絕：建立不到 10 分鐘就判定「查不到檔案」",
-    expect: check("spreadsheet_provisioning_wait"),
-    run: async (t, c) => {
-      const op = await insertOp(t, c, { status: "needs_review", review_reason: "creation_unknown" });
-      await releaseProvisioning(t, { ...resolveBase(c, op), evidence: "not_found_after_wait" });
-    },
-  },
-  {
-    name: "核對｜建立滿 10 分鐘仍查不到檔案：可以解除",
+    name: "核對｜拒絕（S07）：建立滿 10 分鐘、不知道 ID，只說查不到檔案 → 仍停在 needs_review",
     expect: "accept",
     run: async (t, c) => {
       const op = await insertOp(t, c, { status: "needs_review", review_reason: "creation_unknown", created_at: elevenMinutesAgo() });
-      await releaseProvisioning(t, { ...resolveBase(c, op), evidence: "not_found_after_wait" });
+      await expectStoreError(() => releaseProvisioning(t, { ...resolveBase(c, op), evidence: "not_found_after_wait" } as never), "invalid_input");
+      const row = await t.selectFrom("spreadsheet_provisioning").select("status").where("id", "=", op).executeTakeFirstOrThrow();
+      if (row.status !== "needs_review") throw new Error(`expected needs_review, got ${row.status}`);
     },
   },
   {

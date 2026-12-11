@@ -319,23 +319,28 @@ export async function bindReviewedSpreadsheet(
 
 export type ReleaseEvidence =
   /** 已在 Drive 刪掉這一份半成品，並確認刪除成功 */
-  | { evidence: "file_deleted"; spreadsheetId: string }
-  /** 建立滿 10 分鐘後，用 Drive API 查社團 Drive 仍查不到系統建立的檔案 */
-  | { evidence: "not_found_after_wait" };
+  { evidence: "file_deleted"; spreadsheetId: string };
 
 /**
  * 解除作業，讓社團可以重新建表。解除後原本那次建表就算回來也不能完成。
- * - file_deleted：作業記下的 ID 必須是刪掉的那一份；沒記下就把它記上
- * - not_found_after_wait：作業不能有已知 ID（有 ID 就要先處理那個檔案）
+ * - 只接受 file_deleted：作業記下的 ID 必須是刪掉的那一份；沒記下就把它記上
+ *
+ * S07（12/11）：拿掉 not_found_after_wait。「等 10 分鐘還查不到」只是呼叫者的說法，
+ * 沒辦法證明原本的建表請求已經結束、Drive 也真的沒有那份檔案，解除後可能重複建表。
+ * 不知道 ID 的作業一律停在 needs_review，由開發者在社團 Drive 找到那一份檔案，
+ * 再用 file_deleted（刪掉後解除）或 bindReviewedSpreadsheet（確認完整就使用）處理。
+ * 資料表的 check constraint 仍允許 not_found_after_wait（已套用的 migration 不改），
+ * 但這個函式不會再寫入它。
  */
 export async function releaseProvisioning(db: Kysely<Database>, input: ResolveBase & ReleaseEvidence): Promise<void> {
-  const deletedId = input.evidence === "file_deleted" ? spreadsheetId(input.spreadsheetId) : null;
-  if (input.evidence !== "file_deleted" && input.evidence !== "not_found_after_wait") {
+  // 從 JavaScript 呼叫時型別擋不住，執行時再擋一次（包含舊的 not_found_after_wait）
+  if ((input as { evidence: unknown }).evidence !== "file_deleted") {
     throw new ProvisioningStoreError("invalid_input");
   }
+  const deletedId = spreadsheetId(input.spreadsheetId);
   await inTransaction(db, async (trx) => {
     const { op } = await resolvable(trx, input);
-    if (deletedId === null ? op.spreadsheet_id !== null : op.spreadsheet_id !== null && op.spreadsheet_id !== deletedId) {
+    if (op.spreadsheet_id !== null && op.spreadsheet_id !== deletedId) {
       throw new ProvisioningStoreError("invalid_state");
     }
     await trx
@@ -343,7 +348,7 @@ export async function releaseProvisioning(db: Kysely<Database>, input: ResolveBa
       .set({
         status: "released",
         // 半成品的 ID 原本沒記下時，連同階段一起補上，留作紀錄
-        ...(deletedId !== null && op.spreadsheet_id === null ? { spreadsheet_id: deletedId, stage: "create" as const } : {}),
+        ...(op.spreadsheet_id === null ? { spreadsheet_id: deletedId, stage: "create" as const } : {}),
         resolution: "released",
         resolution_evidence: input.evidence,
         resolution_note: input.note,
