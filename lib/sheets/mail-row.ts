@@ -1,6 +1,6 @@
 import { reconcileReview } from "../mail-review/index.ts";
 import { serializeDraftVersion } from "../mail-storage/version-envelope.ts";
-import { validGmailMessageId } from "../mail-send/gmail-adapter.ts";
+import { validGmailMessageId } from "../mail-send/result-checks.ts";
 import { parseInstant } from "../rules/time.ts";
 import { MAIL_COLUMNS, MAIL_KINDS } from "./schema.ts";
 import type { MailWritebackCode, SentMailSnapshot } from "./mail-writeback-contract.ts";
@@ -21,7 +21,11 @@ export function mapSentMailRow(snapshot: SentMailSnapshot): readonly string[] {
   const checked = reconcileReview(snapshot.review, draft);
   if (snapshot.source !== "persisted_sent" || attempt.status !== "sent" || attempt.resolution !== null ||
     !validGmailMessageId(attempt.gmailMessageId) || evidence.kind !== "gmail_sent" || evidence.gmailMessageId !== attempt.gmailMessageId ||
-    execution.attemptId !== attempt.id || execution.clubId !== attempt.binding.clubId || attempt.version !== execution.version + 1 ||
+    execution.attemptId !== attempt.id || execution.clubId !== attempt.binding.clubId ||
+    !snapshot.dispatch || snapshot.dispatch.executionId !== execution.executionId ||
+    snapshot.dispatch.executionVersion !== execution.version || snapshot.dispatch.httpStarted !== true ||
+    snapshot.dispatch.resultVersion !== attempt.version || !Number.isSafeInteger(execution.version) || execution.version < 1 ||
+    !Number.isSafeInteger(attempt.version) || attempt.version <= execution.version ||
     draft.clubId !== attempt.binding.clubId || draft.id !== attempt.binding.draftId || draft.revision !== attempt.binding.draftRevision ||
     draft.vendor.id !== attempt.binding.vendorId || draft.event.id !== attempt.binding.eventId ||
     !encoded.ok || encoded.value.sha256 !== attempt.binding.sha256 || !checked.ok || checked.review.status !== "approved") {

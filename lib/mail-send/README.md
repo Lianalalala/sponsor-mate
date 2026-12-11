@@ -195,3 +195,11 @@ HTTP 4xx 不單獨構成 failed 證據；拒絕證據須由可信後端獨立查
 ④由獨立的 `sheets/mail-writeback.ts` 處理，使用持久化工作抽象接口，與寄信補償分離。
 正式 Neon Store／outbox 原子性、OAuth 接線與真實 E2E 尚未完成；離線 Fake 不構成跨程序冪等保證。
 完整接線、25 欄映射、重讀核對及限制見 [DELIVERY.md](./DELIVERY.md)。
+
+### Liana 雙交易與 DI 更新
+
+PR #20／#24／#25 已在 main。正式接線用 `getClubDeliveryDependencies()` 重用現有 Token Provider 與 Sheet binding DAL；
+Adapter 注入 `getAccessToken`，④ Worker 另注入 `getSpreadsheetId`，不在 Adapter 讀取 Session／環境變數／Neon。
+新增 `beginGmailHttp` 的持久化開始標記、live invalid_grant 寄前失敗證據、保留原 execution 的 unknown→sent 條件核對，
+及 `SentMailSnapshot.dispatch` 的結果版本綁定。交易 B 必須將 sent＋唯一 outbox 同交易提交；人工結論後的遲到成功只記衝突。
+本輪實作的是 Adapter／檢查／契約及 Fake 測試，不是正式 SQL、跨程序持久化或真實 E2E；產品仍沒有公開寄信入口。

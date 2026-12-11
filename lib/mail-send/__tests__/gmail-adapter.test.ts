@@ -122,9 +122,9 @@ describe("Gmail 單次 Dispatch Adapter（完全離線）", () => {
   });
   it("Token Provider 失敗不外洩原始錯誤，也不呼叫 Gmail", async () => {
     const h = deliveryHarness(); const attempt = await h.reserve();
-    const adapter = createRegisteredGmailAdapter({ ...h.deps, tokenProvider: {
+    const adapter = createRegisteredGmailAdapter({ ...h.deps,
       getAccessToken: async () => { throw new Error(h.mail.draft.body); },
-    } });
+    });
     const result = await adapter.sendRegisteredAttempt({ attemptId: attempt.id }, deliverySession);
     assert.ok(result.ok); assert.equal(result.value.status, "unknown"); assert.equal(h.gmailRequests.length, 0);
     assert.ok(!JSON.stringify(result).includes(h.mail.draft.body));
