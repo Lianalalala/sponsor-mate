@@ -9,6 +9,11 @@ import { dbMemberDirectory } from "./members-db.ts";
 import { membershipForUser, type MemberDirectory, type MemberRole } from "./members.ts";
 
 export interface CurrentUser {
+  /**
+   * Better Auth 的 user id，來自已驗證的 Session。
+   * 建表等需要「誰在操作」的資料庫函式用它（例如 dbProvisioningStore）；不要傳到前端。
+   */
+  id: string;
   email: string;
   name: string;
   /** 不在名單上時為 null */
@@ -24,9 +29,9 @@ export async function getCurrentUser(
   if (!isAuthConfigured()) return null;
   const session = await getAuth().api.getSession({ headers: requestHeaders });
   if (!session) return null;
-  const { email, name, emailVerified } = session.user;
+  const { id, email, name, emailVerified } = session.user;
   const membership = await membershipForUser({ email, emailVerified }, directory);
-  return { email, name, clubId: membership?.clubId ?? null, role: membership?.role ?? null };
+  return { id, email, name, clubId: membership?.clubId ?? null, role: membership?.role ?? null };
 }
 
 export type ImportAccess =

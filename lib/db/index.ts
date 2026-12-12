@@ -25,6 +25,8 @@ export interface Database {
     /** 社團 Drive 裡的資料庫試算表；還沒建立前是 null */
     spreadsheet_id: string | null;
     created_at: CreatedAt;
+    /** D-034：開放所有組員自己審核並寄信（預設關） */
+    members_can_send: Generated<boolean>;
   };
   club_member: {
     id: Generated<string>;
@@ -51,7 +53,62 @@ export interface Database {
     /** 發現授權失效的時間；null 代表目前有效 */
     revoked_at: Date | null;
   };
+  /** 建表作業紀錄（lib/provisioning/store.ts）；同一社團只能有一筆還沒解除的作業 */
+  spreadsheet_provisioning: {
+    /** 作業編號（operationId） */
+    id: Generated<string>;
+    club_id: string;
+    status: Generated<ProvisioningStatus>;
+    /** Google 給的 ID，可能是半成品；不等於 club.spreadsheet_id */
+    spreadsheet_id: string | null;
+    stage: "create" | "initialize" | "save" | null;
+    review_reason: string | null;
+    requested_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+    completed_at: Date | null;
+    resolution: "bound" | "released" | null;
+    resolution_evidence: ProvisioningEvidence | null;
+    resolution_note: string | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+  };
+  /** 匯入舊資料的批次紀錄（lib/import）；同一社團同時只能有一批寫入中或等核對 */
+  user_profile: {
+    user_id: string;
+    display_name: string;
+    title: string | null;
+    cohort: string | null;
+    onboarding_completed_at: Date | null;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+  };
+  import_batch: {
+    id: Generated<string>;
+    club_id: string;
+    /** 例如 IMP-20261204-153000 */
+    batch_id: string;
+    spreadsheet_id: string;
+    status: Generated<ImportBatchStatus>;
+    /** 最後確認寫好的一步 */
+    step: Generated<ImportBatchStep>;
+    row_count: number;
+    review_reason: string | null;
+    requested_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+    completed_at: Date | null;
+    resolution_note: string | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+  };
 }
+
+export type ImportBatchStatus = "in_progress" | "needs_review" | "completed" | "released";
+export type ImportBatchStep = "reserved" | "events" | "vendors_create" | "vendors_update" | "records" | "staging";
+
+export type ProvisioningStatus = "in_progress" | "needs_review" | "completed" | "released";
+export type ProvisioningEvidence = "file_complete" | "file_deleted" | "not_found_after_wait";
 
 export type ConnectionState = "active" | "revoked" | "invalid";
 

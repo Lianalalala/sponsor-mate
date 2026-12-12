@@ -75,5 +75,331 @@ export const migrations: Record<string, Migration> = {
       await db.schema.dropTable("club_member").execute();
       await db.schema.dropTable("club").execute();
     },
+  },  // 建表作業紀錄：避免同一個社團建出兩份試算表，出錯時留著等人核對（12/4 設計，蘇同意）
+  "2026-12-04-002-spreadsheet-provisioning": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable("spreadsheet_provisioning")
+        // 作業編號（蘇的 operationId）
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("club_id", "uuid", (col) => col.notNull().references("club.id").onDelete("cascade"))
+        // in_progress 建表中／needs_review 等人核對／completed 完成／released 核對後解除，可以重來
+        .addColumn("status", "text", (col) => col.notNull().defaultTo("in_progress"))
+        // Google 給的試算表 ID；還不知道時是空的。可能是半成品，不等於 club.spreadsheet_id
+        .addColumn("spreadsheet_id", "text", (col) => col.unique())
+        // 拿到 ID 時做到哪一步：create／initialize／save（save＝已建好、初始化完成）
+        .addColumn("stage", "text")
+        // 為什麼要人核對；只存蘇的固定代碼
+        .addColumn("review_reason", "text")
+        // 發起的人（Better Auth user id）。不設外鍵：人被移除後紀錄仍要保留
+        .addColumn("requested_by", "text", (col) => col.notNull())
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("completed_at", "timestamptz")
+        // 人工核對的結果：bound＝確認後使用這一份；released＝確認後解除
+        .addColumn("resolution", "text")
+        // 核對的依據：file_complete 檔案完整／file_deleted 已刪掉半成品／not_found_after_wait 等過仍查不到
+        .addColumn("resolution_evidence", "text")
+        .addColumn("resolution_note", "text")
+        .addColumn("resolved_by", "text")
+        .addColumn("resolved_at", "timestamptz")
+        .addCheckConstraint(
+          "spreadsheet_provisioning_status_valid",
+          sql`status in ('in_progress', 'needs_review', 'completed', 'released')`,
+        )
+        // 跟 club.spreadsheet_id 的格式一致
+        .addCheckConstraint("spreadsheet_provisioning_spreadsheet_id_format", sql`spreadsheet_id ~ '^[A-Za-z0-9_-]+$'`)
+        .addCheckConstraint("spreadsheet_provisioning_stage_valid", sql`stage in ('create', 'initialize', 'save')`)
+        // 有 ID 才有階段，有階段一定有 ID
+        .addCheckConstraint("spreadsheet_provisioning_stage_with_id", sql`(spreadsheet_id is null) = (stage is null)`)
+        .addCheckConstraint("spreadsheet_provisioning_reason_format", sql`review_reason ~ '^[a-z_]{1,64}$'`)
+        .addCheckConstraint(
+          "spreadsheet_provisioning_needs_review_has_reason",
+          sql`status <> 'needs_review' or review_reason is not null`,
+        )
+        .addCheckConstraint("spreadsheet_provisioning_requested_by_present", sql`btrim(requested_by) <> ''`)
+        // 完成的一定是建好、初始化完成的那一份
+        .addCheckConstraint(
+          "spreadsheet_provisioning_completed_has_sheet",
+          sql`(status = 'completed') = (completed_at is not null) and (status <> 'completed' or stage = 'save')`,
+        )
+        // 核對紀錄：結果、依據、說明、誰、何時，五個一起有或一起沒有
+        .addCheckConstraint(
+          "spreadsheet_provisioning_resolution_complete",
+          sql`(resolution is null and resolution_evidence is null and resolution_note is null and resolved_by is null and resolved_at is null) or (resolution is not null and resolution_evidence is not null and btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null)`,
+        )
+        // 解除一定要有核對紀錄；核對結果要跟依據對得上
+        .addCheckConstraint(
+          "spreadsheet_provisioning_resolution_matches",
+          sql`(status = 'released') = coalesce(resolution = 'released', false) and (resolution is null or (resolution = 'bound' and status = 'completed' and resolution_evidence = 'file_complete') or (resolution = 'released' and resolution_evidence = 'file_deleted' and spreadsheet_id is not null) or (resolution = 'released' and resolution_evidence = 'not_found_after_wait' and spreadsheet_id is null))`,
+        )
+        .execute();
+
+      // 同一個社團只能有一筆還沒解除的作業（completed 也算，所以建好後不會再建）
+      await sql`create unique index spreadsheet_provisioning_one_active on spreadsheet_provisioning (club_id) where status <> 'released'`.execute(db);
+
+      // 修改前的檢查：
+      // - 社團、發起人、建立時間不能改；ID 一記下就不能換
+      // - 狀態只能往前走；完成、解除後整列不能再改
+      // - 標成完成時，club.spreadsheet_id 必須已經是同一份
+      // - 從「建表中」直接人工處理，或判定「等過仍查不到」，都要建立滿 10 分鐘
+      await sql`
+create function spreadsheet_provisioning_guard_update() returns trigger language plpgsql as $$
+begin
+  if old.status in ('completed', 'released') then
+    raise exception 'finished provisioning cannot change'
+      using errcode = 'check_violation', constraint = 'spreadsheet_provisioning_finished';
+  end if;
+  if (new.id, new.club_id, new.requested_by, new.created_at) is distinct from (old.id, old.club_id, old.requested_by, old.created_at)
+     or (old.spreadsheet_id is not null and new.spreadsheet_id is distinct from old.spreadsheet_id) then
+    raise exception 'provisioning identity cannot change'
+      using errcode = 'check_violation', constraint = 'spreadsheet_provisioning_identity_fixed';
+  end if;
+  if new.status <> old.status and not (
+    (old.status = 'in_progress' and new.status in ('needs_review', 'completed', 'released')) or
+    (old.status = 'needs_review' and new.status in ('completed', 'released'))
+  ) then
+    raise exception 'invalid provisioning status change'
+      using errcode = 'check_violation', constraint = 'spreadsheet_provisioning_status_change';
+  end if;
+  if new.status = 'completed' and not exists (
+    select 1 from club where id = new.club_id and spreadsheet_id = new.spreadsheet_id
+  ) then
+    raise exception 'club binding does not match'
+      using errcode = 'check_violation', constraint = 'spreadsheet_provisioning_binding_matches';
+  end if;
+  if new.resolution is not null and (old.status = 'in_progress' or new.resolution_evidence = 'not_found_after_wait')
+     and old.created_at > now() - interval '10 minutes' then
+    raise exception 'too early to resolve'
+      using errcode = 'check_violation', constraint = 'spreadsheet_provisioning_wait';
+  end if;
+  new.updated_at := now();
+  return new;
+end
+$$`.execute(db);
+      // 不能直接刪；刪社團時由外鍵連帶刪除（trigger 深度 2 以上）可以
+      await sql`
+create function spreadsheet_provisioning_reject_direct_delete() returns trigger language plpgsql as $$
+begin
+  if pg_trigger_depth() < 2 then
+    raise exception 'provisioning rows cannot be deleted directly' using errcode = 'restrict_violation';
+  end if;
+  return old;
+end
+$$`.execute(db);
+      await sql`create trigger spreadsheet_provisioning_guard before update on spreadsheet_provisioning for each row execute function spreadsheet_provisioning_guard_update()`.execute(db);
+      await sql`create trigger spreadsheet_provisioning_no_delete before delete on spreadsheet_provisioning for each row execute function spreadsheet_provisioning_reject_direct_delete()`.execute(db);
+      await sql`create trigger spreadsheet_provisioning_no_truncate before truncate on spreadsheet_provisioning for each statement execute function spreadsheet_provisioning_reject_direct_delete()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.dropTable("spreadsheet_provisioning").execute();
+      await sql`drop function spreadsheet_provisioning_guard_update()`.execute(db);
+      await sql`drop function spreadsheet_provisioning_reject_direct_delete()`.execute(db);
+    },
+  },  // 修正 002 的兩個漏洞（12/4 db:check 發現）：
+  // 1. 核對紀錄缺說明或處理人時，check 遇到 null 會放行，改成缺了就拒絕
+  // 2. 直接新增一筆「已完成」的作業，可以沒有試算表、也不檢查社團綁定
+  "2026-12-04-003-spreadsheet-provisioning-fix": {
+    async up(db: Kysely<unknown>) {
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_resolution_complete`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_resolution_complete check ((resolution is null and resolution_evidence is null and resolution_note is null and resolved_by is null and resolved_at is null) or coalesce(resolution is not null and resolution_evidence is not null and btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null, false))`.execute(db);
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_completed_has_sheet`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_completed_has_sheet check ((status = 'completed') = (completed_at is not null) and (status <> 'completed' or coalesce(stage = 'save', false)))`.execute(db);
+      // 新增時也檢查：已完成的作業，社團必須已綁定同一份
+      await sql`
+create function spreadsheet_provisioning_guard_insert() returns trigger language plpgsql as $$
+begin
+  if new.status = 'completed' and not exists (
+    select 1 from club where id = new.club_id and spreadsheet_id = new.spreadsheet_id
+  ) then
+    raise exception 'club binding does not match'
+      using errcode = 'check_violation', constraint = 'spreadsheet_provisioning_binding_matches';
+  end if;
+  return new;
+end
+$$`.execute(db);
+      await sql`create trigger spreadsheet_provisioning_guard_insert before insert on spreadsheet_provisioning for each row execute function spreadsheet_provisioning_guard_insert()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await sql`drop trigger spreadsheet_provisioning_guard_insert on spreadsheet_provisioning`.execute(db);
+      await sql`drop function spreadsheet_provisioning_guard_insert()`.execute(db);
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_completed_has_sheet`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_completed_has_sheet check ((status = 'completed') = (completed_at is not null) and (status <> 'completed' or stage = 'save'))`.execute(db);
+      await sql`alter table spreadsheet_provisioning drop constraint spreadsheet_provisioning_resolution_complete`.execute(db);
+      await sql`alter table spreadsheet_provisioning add constraint spreadsheet_provisioning_resolution_complete check ((resolution is null and resolution_evidence is null and resolution_note is null and resolved_by is null and resolved_at is null) or (resolution is not null and resolution_evidence is not null and btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null))`.execute(db);
+    },
+  },
+  // 匯入舊資料的批次紀錄（D-025，12/4 定案）：防止同一批寫兩次、同一社團同時寫兩批。
+  // 寫入順序固定 ②活動 → ①新增廠商 → ①更新廠商 → ③往來紀錄 → ⑤留底，step 記最後確認寫好的一步，
+  // 之後做「繼續寫入」時從這裡接。寫到一半或結果不明就標 needs_review，不自動重寫。
+  "2026-12-04-004-import-batch": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable("import_batch")
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("club_id", "uuid", (col) => col.notNull().references("club.id").onDelete("cascade"))
+        // 預覽頁產生的批次編號，例如 IMP-20261204-153000；也寫進①②③的「資料來源」和⑤的「匯入批次」
+        .addColumn("batch_id", "text", (col) => col.notNull())
+        // 寫進哪一份試算表（當時的 club.spreadsheet_id）
+        .addColumn("spreadsheet_id", "text", (col) => col.notNull())
+        // in_progress 寫入中／needs_review 等人核對／completed 完成／released 核對後解除，社團可以再匯入
+        .addColumn("status", "text", (col) => col.notNull().defaultTo("in_progress"))
+        // reserved 還沒寫／events ②／vendors_create ①新增／vendors_update ①更新／records ③／staging ⑤（全部完成）
+        .addColumn("step", "text", (col) => col.notNull().defaultTo("reserved"))
+        .addColumn("row_count", "integer", (col) => col.notNull())
+        .addColumn("review_reason", "text")
+        // 發起的人（Better Auth user id）。不設外鍵：人被移除後紀錄仍要保留
+        .addColumn("requested_by", "text", (col) => col.notNull())
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("completed_at", "timestamptz")
+        // 開發者核對後解除：說明、誰、何時
+        .addColumn("resolution_note", "text")
+        .addColumn("resolved_by", "text")
+        .addColumn("resolved_at", "timestamptz")
+        .addUniqueConstraint("import_batch_club_batch_unique", ["club_id", "batch_id"])
+        .addCheckConstraint("import_batch_batch_id_format", sql`batch_id ~ '^IMP-[0-9]{8}-[0-9]{6}$'`)
+        .addCheckConstraint("import_batch_spreadsheet_id_format", sql`spreadsheet_id ~ '^[A-Za-z0-9_-]+$'`)
+        .addCheckConstraint("import_batch_status_valid", sql`status in ('in_progress', 'needs_review', 'completed', 'released')`)
+        .addCheckConstraint(
+          "import_batch_step_valid",
+          sql`step in ('reserved', 'events', 'vendors_create', 'vendors_update', 'records', 'staging')`,
+        )
+        // 一批最多 500 列（12/4 定案）
+        .addCheckConstraint("import_batch_row_count_range", sql`row_count between 1 and 500`)
+        .addCheckConstraint("import_batch_reason_format", sql`review_reason ~ '^[a-z_]{1,64}$'`)
+        .addCheckConstraint("import_batch_needs_review_has_reason", sql`status <> 'needs_review' or review_reason is not null`)
+        .addCheckConstraint("import_batch_requested_by_present", sql`btrim(requested_by) <> ''`)
+        // 完成＝⑤也寫好了
+        .addCheckConstraint(
+          "import_batch_completed_all_written",
+          sql`(status = 'completed') = (completed_at is not null) and (status <> 'completed' or step = 'staging')`,
+        )
+        // 解除一定要有說明、誰、何時；沒解除就三個都沒有
+        .addCheckConstraint(
+          "import_batch_resolution_complete",
+          sql`(status = 'released') = (resolved_at is not null) and ((resolution_note is null and resolved_by is null and resolved_at is null) or coalesce(btrim(resolution_note) <> '' and length(resolution_note) <= 500 and btrim(resolved_by) <> '' and resolved_at is not null, false))`,
+        )
+        .execute();
+
+      // 同一個社團同時只能有一批還沒結束（寫入中或等核對）
+      await sql`create unique index import_batch_one_active on import_batch (club_id) where status in ('in_progress', 'needs_review')`.execute(db);
+
+      // 新增時：一定從「寫入中、還沒寫」開始，而且要寫的是社團目前綁定的那一份試算表
+      await sql`
+create function import_batch_guard_insert() returns trigger language plpgsql as $$
+begin
+  if new.status <> 'in_progress' or new.step <> 'reserved' or new.completed_at is not null
+     or new.review_reason is not null or new.resolved_at is not null then
+    raise exception 'import batch must start in progress'
+      using errcode = 'check_violation', constraint = 'import_batch_insert_state';
+  end if;
+  if not exists (select 1 from club where id = new.club_id and spreadsheet_id = new.spreadsheet_id) then
+    raise exception 'club binding does not match'
+      using errcode = 'check_violation', constraint = 'import_batch_binding_matches';
+  end if;
+  return new;
+end
+$$`.execute(db);
+
+      // 修改前的檢查：
+      // - 完成、解除後整列不能再改；社團、批次、試算表、列數、發起人、建立時間不能改
+      // - 狀態：寫入中 → 等核對／完成／解除；等核對 → 解除
+      // - 步驟只能往前，而且只有寫入中才能前進
+      // - 從「寫入中」直接解除，要建立滿 10 分鐘（避免解除還在寫的批次）
+      await sql`
+create function import_batch_guard_update() returns trigger language plpgsql as $$
+declare
+  steps constant text[] := array['reserved', 'events', 'vendors_create', 'vendors_update', 'records', 'staging'];
+begin
+  if old.status in ('completed', 'released') then
+    raise exception 'finished import batch cannot change'
+      using errcode = 'check_violation', constraint = 'import_batch_finished';
+  end if;
+  if (new.id, new.club_id, new.batch_id, new.spreadsheet_id, new.row_count, new.requested_by, new.created_at)
+     is distinct from (old.id, old.club_id, old.batch_id, old.spreadsheet_id, old.row_count, old.requested_by, old.created_at) then
+    raise exception 'import batch identity cannot change'
+      using errcode = 'check_violation', constraint = 'import_batch_identity_fixed';
+  end if;
+  if new.status <> old.status and not (
+    (old.status = 'in_progress' and new.status in ('needs_review', 'completed', 'released')) or
+    (old.status = 'needs_review' and new.status = 'released')
+  ) then
+    raise exception 'invalid import batch status change'
+      using errcode = 'check_violation', constraint = 'import_batch_status_change';
+  end if;
+  if new.step <> old.step and (
+    old.status <> 'in_progress' or array_position(steps, new.step) < array_position(steps, old.step)
+  ) then
+    raise exception 'import batch step cannot go back'
+      using errcode = 'check_violation', constraint = 'import_batch_step_change';
+  end if;
+  if old.status = 'in_progress' and new.status = 'released' and old.created_at > now() - interval '10 minutes' then
+    raise exception 'too early to release'
+      using errcode = 'check_violation', constraint = 'import_batch_wait';
+  end if;
+  new.updated_at := now();
+  return new;
+end
+$$`.execute(db);
+      // 不能直接刪；刪社團時由外鍵連帶刪除（trigger 深度 2 以上）可以
+      await sql`
+create function import_batch_reject_direct_delete() returns trigger language plpgsql as $$
+begin
+  if pg_trigger_depth() < 2 then
+    raise exception 'import batch rows cannot be deleted directly' using errcode = 'restrict_violation';
+  end if;
+  return old;
+end
+$$`.execute(db);
+      await sql`create trigger import_batch_guard_insert before insert on import_batch for each row execute function import_batch_guard_insert()`.execute(db);
+      await sql`create trigger import_batch_guard before update on import_batch for each row execute function import_batch_guard_update()`.execute(db);
+      await sql`create trigger import_batch_no_delete before delete on import_batch for each row execute function import_batch_reject_direct_delete()`.execute(db);
+      await sql`create trigger import_batch_no_truncate before truncate on import_batch for each statement execute function import_batch_reject_direct_delete()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.dropTable("import_batch").execute();
+      await sql`drop function import_batch_guard_insert()`.execute(db);
+      await sql`drop function import_batch_guard_update()`.execute(db);
+      await sql`drop function import_batch_reject_direct_delete()`.execute(db);
+    },
+  },
+  // 個人資料與 onboarding 進度（12/11 Liana 定：名字必填，職稱、屆數選填）。
+  // 一人一列，key 是 Better Auth 的 user id。不設外鍵到 Better Auth 的 user 表，那張表由 Better Auth 管理。
+  "2026-12-11-005-user-profile": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable("user_profile")
+        .addColumn("user_id", "text", (col) => col.primaryKey())
+        .addColumn("display_name", "text", (col) => col.notNull())
+        .addColumn("title", "text")
+        .addColumn("cohort", "text")
+        // 公關長走完 onboarding（按「完成」或「稍後再邀請」）的時間；組員用不到
+        .addColumn("onboarding_completed_at", "timestamptz")
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addCheckConstraint("user_profile_display_name_not_blank", sql`btrim(display_name) <> ''`)
+        .execute();
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.dropTable("user_profile").execute();
+    },
+  },
+  // 組員權限總開關（D-034：公關長可以開放所有組員自己審核並寄信，預設關；個別組員設定之後再做）
+  "2026-12-11-006-club-permissions": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .alterTable("club")
+        .addColumn("members_can_send", "boolean", (col) => col.notNull().defaultTo(false))
+        .execute();
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.alterTable("club").dropColumn("members_can_send").execute();
+    },
   },
 };

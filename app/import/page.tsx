@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { checkImportAccess } from "@/lib/current-member";
+import { loadExisting, openClubSheet } from "@/lib/import/club-sheet";
 
 import ImportWorkspace from "./import-workspace";
 
@@ -29,7 +30,15 @@ async function ImportGate() {
     );
   }
 
-  return <ImportWorkspace userEmail={access.user.email} />;
+  if (!access.user.clubId) return <p role="status">尚未加入社團，請先完成社團連接。</p>;
+  let loaded;
+  try {
+    const sheet = await openClubSheet({ ...access.user, clubId: access.user.clubId });
+    loaded = sheet.status === "ok" ? await loadExisting(sheet.client) : null;
+  } catch { loaded = { status: "error" as const, message: "暫時無法讀取匯入所需資料，尚未執行寫入。" }; }
+  if (!loaded) return <p role="status">尚無可使用的社團資料庫，請先由公關長完成設定。</p>;
+  if (loaded.status !== "ok") return <p role="alert">{loaded.message}</p>;
+  return <ImportWorkspace userEmail={access.user.email} existing={loaded.data} />;
 }
 
 export default function ImportPage() {
