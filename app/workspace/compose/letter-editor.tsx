@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { copyVendorLetter, type CopyPart, type VendorLetter } from "../../../lib/drafts/vendor-letter-copy";
+import { copyVendorLetter, hasUnfilledLetterSignature, type CopyPart, type VendorLetter } from "../../../lib/drafts/vendor-letter-copy";
 
 const field = "mt-2 block w-full rounded-lg border border-[#DDB9C0] bg-white px-3 py-3 text-sm text-[#5B3D46]";
 const button = "min-h-11 rounded-lg border border-[#DDB9C0] bg-white px-4 py-2 text-sm font-medium text-[#804553] disabled:cursor-not-allowed disabled:opacity-50";
@@ -13,6 +13,7 @@ export default function LetterEditor({ letter }: { letter: VendorLetter }) {
   const [recipientConfirmed, setRecipientConfirmed] = useState(false);
   const [message, setMessage] = useState("");
   const [copying, setCopying] = useState(false);
+  const signaturePending = hasUnfilledLetterSignature(body);
   async function copy(part: CopyPart) {
     setCopying(true); setMessage("");
     const result = await copyVendorLetter(letter, { subject, body, recipientConfirmed }, part, async text => {
@@ -20,6 +21,7 @@ export default function LetterEditor({ letter }: { letter: VendorLetter }) {
       await navigator.clipboard.writeText(text);
     });
     setMessage(result.status === "copied" ? `已複製${labels[part]}。尚未寄送或保存。`
+      : result.status === "blocked" && result.reason === "signature_placeholder" ? "請先將正文的公版提示替換為社團名稱、寄件人姓名與聯絡方式，再複製正文或全部內容。"
       : result.status === "blocked" ? "請先核對有效收件人，並確認要複製的主旨與正文不為空；主旨不可換行。"
       : "無法使用剪貼簿，內容尚未複製。請選取上方文字，使用鍵盤或手機的複製功能；系統沒有寄送或保存。");
     setCopying(false);
@@ -38,12 +40,13 @@ export default function LetterEditor({ letter }: { letter: VendorLetter }) {
       <input className={field} value={subject} onChange={event => { setSubject(event.target.value); setMessage(""); }} autoComplete="off" />
     </label>
     <label className="block text-sm font-medium">正文
-      <textarea className={`${field} min-h-80 leading-7`} rows={16} value={body} onChange={event => { setBody(event.target.value); setMessage(""); }} autoComplete="off" />
+      <textarea className={`${field} min-h-80 leading-7`} rows={16} value={body} onChange={event => { setBody(event.target.value); setMessage(""); }} autoComplete="off" aria-describedby={signaturePending ? "signature-hint" : undefined} />
     </label>
+    {signaturePending && <p id="signature-hint" role="status" className="text-sm leading-6 text-[#85515E]">正文仍保留公版提示。請先補上社團名稱、寄件人姓名與聯絡方式，才能複製正文或全部內容。</p>}
     <div className="flex flex-wrap gap-3" aria-label="手動複製信件內容">
       {(["recipient", "subject", "body", "all"] as const).map(part => <button key={part} type="button" className={button}
         disabled={copying || ((part === "recipient" || part === "all") && (!recipientConfirmed || !letter.recipientCandidate)) ||
-          ((part === "subject" || part === "all") && !subject.trim()) || ((part === "body" || part === "all") && !body.trim())}
+          ((part === "subject" || part === "all") && !subject.trim()) || ((part === "body" || part === "all") && (!body.trim() || signaturePending))}
         onClick={() => void copy(part)}>複製{labels[part]}</button>)}
     </div>
     <p role="status" aria-live="polite" className="min-h-6 text-sm leading-6 text-[#85515E]">{message}</p>

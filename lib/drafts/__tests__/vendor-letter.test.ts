@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { MANUAL_APPROVAL_NOTICE, MANUAL_LETTER_NOTICE, prepareVendorLetter } from "../vendor-letter.ts";
-import { copyVendorLetter, recipientCandidate } from "../vendor-letter-copy.ts";
+import { copyVendorLetter, hasUnfilledLetterSignature, recipientCandidate } from "../vendor-letter-copy.ts";
 import { loadWorkspaceCatalog, type WorkspaceCatalogDeps } from "../../workspace/catalog-core.ts";
 import { SHEET_DEFINITIONS, SHEET_NAMES } from "../../sheets/schema.ts";
 import type { CurrentUser } from "../../current-member.ts";
@@ -133,6 +133,44 @@ describe("正式社團資料 → 基本招商信（無寫入、無 Gmail）", ()
 });
 
 describe("Email 核對與主動複製", () => {
+  it("實際生成的公版尚未補署名：即使收件人已確認，正文與全部仍零剪貼簿寫入", async () => {
+    const { letter } = await ready();
+    assert.equal(hasUnfilledLetterSignature(letter.draft.body), true);
+    let calls = 0;
+    const edits = { subject: letter.draft.subject, body: letter.draft.body, recipientConfirmed: true };
+    for (const part of ["body", "all"] as const) {
+      assert.deepEqual(await copyVendorLetter(letter, edits, part, async () => { calls++; }), { status: "blocked", reason: "signature_placeholder" });
+    }
+    assert.equal(calls, 0);
+    assert.equal(letter.draft.status, "draft");
+    assert.equal(letter.draft.perMessageApproval, "not_approved");
+  });
+  it("只加換行／空白或全形括號仍是公版提示，不能冒充已補署名", async () => {
+    const { letter } = await ready();
+    const body = "邀請合作\n［請補上社團名稱、\n 寄件人姓名與聯絡方式 ］";
+    assert.equal(hasUnfilledLetterSignature(body), true);
+    assert.deepEqual(await copyVendorLetter(letter, { subject: "主旨", body, recipientConfirmed: true }, "body", async () => assert.fail()),
+      { status: "blocked", reason: "signature_placeholder" });
+  });
+  it("替換提示後複製當下正文與全部內容，不更改草稿或核准狀態", async () => {
+    const { letter } = await ready();
+    const body = letter.draft.body.replace("[請補上社團名稱、寄件人姓名與聯絡方式]", "離線測試社團\n測試寄件人\nfixture@example.invalid");
+    assert.equal(hasUnfilledLetterSignature(body), false);
+    const edits = { subject: "修改後主旨", body, recipientConfirmed: true };
+    const copies: string[] = [];
+    for (const part of ["body", "all"] as const) assert.deepEqual(await copyVendorLetter(letter, edits, part, async text => { copies.push(text); }), { status: "copied" });
+    assert.deepEqual(copies, [body, `收件人：contact@example.invalid\n主旨：修改後主旨\n\n${body}`]);
+    assert.equal(hasUnfilledLetterSignature(letter.draft.body), true, "沒有自動保存編輯或改寫來源草稿");
+    assert.equal(letter.draft.perMessageApproval, "not_approved");
+  });
+  it("署名提示不阻擋單獨複製主旨或已核對收件人，也不阻擋一般聯絡資訊文字", async () => {
+    const { letter } = await ready();
+    const edits = { subject: letter.draft.subject, body: letter.draft.body, recipientConfirmed: true };
+    const copies: string[] = [];
+    for (const part of ["subject", "recipient"] as const) assert.deepEqual(await copyVendorLetter(letter, edits, part, async text => { copies.push(text); }), { status: "copied" });
+    assert.deepEqual(copies, [letter.draft.subject, "contact@example.invalid"]);
+    assert.equal(hasUnfilledLetterSignature("請回覆合作意願。\n社團名稱：測試社團\n寄件人姓名：測試人員\n聯絡方式：fixture@example.invalid"), false);
+  });
   for (const email of ["", "example.invalid", "a@", "a@example.invalid,b@example.invalid", "窗口 <a@example.invalid>",
     "a@example.invalid\r\nBcc:b@example.invalid", "a..b@example.invalid", ".a@example.invalid", "a@-example.invalid", "a@example..invalid"]) {
     it(`無效或混合 Email 不成為收件人：${JSON.stringify(email)}`, () => { assert.equal(recipientCandidate(email), null); });

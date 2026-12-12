@@ -66,6 +66,9 @@ describe("實際招商信網頁元件與工作區入口（離線）", () => {
     assert.doesNotMatch(html, /method="post"|mailto:|Gmail Message ID|spreadsheetId|accessToken/);
     assert.match(html, /disabled="">複製收件人/);
     assert.match(html, /disabled="">複製全部內容/);
+    assert.match(html, /disabled="">複製正文/);
+    assert.ok(html.includes("正文仍保留公版提示"));
+    assert.ok(html.includes('aria-describedby="signature-hint"'));
     assert.ok(!html.includes("已複製正文。"));
   });
   it("未登入導向登入；讀取失敗不顯示編輯器、假資料或成功", async () => {
