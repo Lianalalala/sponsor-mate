@@ -43,9 +43,9 @@ async function ImportGate() {
 
 export default function ImportPage() {
   return (
-    <main className="flex-1 bg-[#FFF7E6] px-4 py-10 text-[#5B3D46]">
+    <main className="flex-1 px-4 py-6 text-ink sm:px-8">
       <div className="mx-auto max-w-5xl">
-        <h1 className="text-3xl font-semibold">匯入舊資料</h1>
+        <h1 className="text-[22px] font-medium">匯入舊資料</h1>
         <Suspense fallback={<p className="mt-6 text-[#46636D]">正在確認權限…</p>}>
           <ImportGate />
         </Suspense>

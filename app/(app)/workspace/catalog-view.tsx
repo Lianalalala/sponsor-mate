@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { CATALOG_LABELS, catalogDisplayValue, contactStopLabel, selectCatalogRows,
-  type CatalogKind, type CatalogRow, type WorkspaceCatalog } from "../../lib/workspace/catalog-core";
+  type CatalogKind, type CatalogRow, type WorkspaceCatalog } from "../../../lib/workspace/catalog-core";
 
 const listColumns: Record<CatalogKind, readonly string[]> = {
   vendors: ["廠商名稱", "聯絡窗口", "主要聯絡方式", "主要聯絡資訊", "Email", "電話", "廠商主動要求停止聯絡"],

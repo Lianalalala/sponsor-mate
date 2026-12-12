@@ -11,7 +11,7 @@ import { VENDOR_COLUMNS, EVENT_COLUMNS, RECORD_COLUMNS } from "../../sheets/sche
 
 // Node 的 TypeScript runner 不處理 JSX；只轉譯實際的純顯示元件，沒有啟動產品測試模式。
 const require = createRequire(import.meta.url);
-const output = ts.transpileModule(readFileSync(fileURLToPath(new URL("../../../app/workspace/catalog-view.tsx", import.meta.url)), "utf8"), {
+const output = ts.transpileModule(readFileSync(fileURLToPath(new URL("../../../app/(app)/workspace/catalog-view.tsx", import.meta.url)), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const compiledView = { exports: {} as { default?: React.ComponentType<Record<string, unknown>> } };
@@ -20,7 +20,7 @@ new Function("require", "module", "exports", output)((name: string) => {
     void _prefetch;
     return createElement("a", props, children as React.ReactNode);
   } };
-  if (name === "../../lib/workspace/catalog-core") return core;
+  if (name === "../../../lib/workspace/catalog-core") return core;
   return require(name);
 }, compiledView, compiledView.exports);
 const View = compiledView.exports.default!;

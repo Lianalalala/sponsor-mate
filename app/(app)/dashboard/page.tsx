@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
 import { getWorkspaceCatalog, CATALOG_KINDS, CATALOG_LABELS } from "@/lib/workspace/catalog";
-import CatalogNotice from "@/app/workspace/catalog-notice";
+import CatalogNotice from "@/app/(app)/workspace/catalog-notice";
 import { requireRole } from "../require-role";
 
 export const metadata = { title: "社團首頁", robots: { index: false } };
@@ -21,7 +21,6 @@ async function Dashboard() {
       <Link href="/members" className="rounded-lg border border-line-strong bg-white px-4 py-3">成員與權限</Link>
       <Link href="/start" className="px-4 py-3 underline">社團設定流程</Link>
     </nav>
-    <p className="mt-6 text-sm text-ink-muted">新增活動、草稿、逐封審核與寄信尚未開放；這裡不提供模擬成功的操作。</p>
   </main>;
 }
 export default function DashboardPage() { return <Suspense fallback={<p role="status">正在核對社團資料…</p>}><Dashboard /></Suspense>; }
