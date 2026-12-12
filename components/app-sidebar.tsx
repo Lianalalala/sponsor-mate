@@ -21,6 +21,8 @@ const NAV: Record<MemberRole, NavItem[]> = {
     { href: "/progress", label: "組員進度" },
     { href: "/activities", label: "活動" },
     { href: "/workspace", label: "資料查詢" },
+    { href: "/workspace/records", label: "往來紀錄" },
+    { href: "/import", label: "匯入舊資料" },
     { href: "/members", label: "成員與權限" },
   ],
   member: [

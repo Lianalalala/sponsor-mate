@@ -8,19 +8,12 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import type { Kysely } from "kysely";
 
 import { getDb } from "./db/index.ts";
+import { AUTH_REQUIRED_ENV } from "./auth-readiness.ts";
 
 type Env = Record<string, string | undefined>;
 
-const REQUIRED_ENV = [
-  "BETTER_AUTH_SECRET",
-  "BETTER_AUTH_URL",
-  "GOOGLE_CLIENT_ID",
-  "GOOGLE_CLIENT_SECRET",
-  "DATABASE_URL",
-] as const;
-
 export function isAuthConfigured(env: Env = process.env): boolean {
-  return REQUIRED_ENV.every((name) => Boolean(env[name]?.trim()));
+  return AUTH_REQUIRED_ENV.every((name) => Boolean(env[name]?.trim()));
 }
 
 /**

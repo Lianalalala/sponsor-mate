@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 
 import { loadOnboarding, pathFor } from "@/lib/onboarding/current";
 
@@ -9,7 +10,7 @@ import { loadOnboarding, pathFor } from "@/lib/onboarding/current";
 
 const pick = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
 
-export default async function Start(props: PageProps<"/start">) {
+async function Start(props: PageProps<"/start">) {
   const [ctx, params] = await Promise.all([loadOnboarding(), props.searchParams]);
 
   const connectError = pick(params.connect_error);
@@ -22,5 +23,8 @@ export default async function Start(props: PageProps<"/start">) {
     redirect(`/onboarding/database?${query}`);
   }
 
-  redirect(pathFor(ctx, pick(params.connect) === "ok"));
+  return redirect(pathFor(ctx, pick(params.connect) === "ok"));
+}
+export default function StartPage(props: PageProps<"/start">) {
+  return <Suspense fallback={<p role="status">正在確認登入後的下一步…</p>}><Start {...props} /></Suspense>;
 }
