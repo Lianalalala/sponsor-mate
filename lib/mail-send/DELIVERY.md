@@ -36,7 +36,7 @@ Token 與附件來源都以成功 Dispatch 的 clubId 查詢，不以請求 body
 | 交易 B commit 不明 | 不再 Gmail、不回滾 sent；若未保存則 sending 嚴格超過五分鐘轉 unknown，或從已持久化的確定證據繼續核對／補償 |
 
 `checkAttemptReservation` 不是完整 Preflight 的替代品；Liana 必須在交易 A 用同一鎖內可信資料呼叫完整 Preflight。
-全社團未決暫停政策維持待決，不因這次雙交易契約自動放寬。SQL、Migration、鎖順序、正式 Store 由 Liana 實作，本輪沒有另造 Neon 模型。
+Liana 已確認未決只阻擋同草稿，unknown占額度；confirmed_not_sent→failed＋resolution並釋放額度。可信Attempt快照是唯一正式額度來源。SQL、Migration、鎖順序、正式 Store 由 Liana 實作，沒有另造 Neon 模型。
 
 ### invalid_grant 的寄前證據
 
@@ -146,7 +146,7 @@ Liana 須提供：
 3. 可信不可變附件 manifest／bytes resolver 與既有受控內容版本參照。D-032 的 Drive 封存仍待定，未實作。
 4. D-033 Neon Store 的真正單次 Dispatch、sent＋outbox 同交易，以及本文件的 MailWritebackStore 鎖定／唯一性／版本控制。
 5. 真實 Neon dev 的併發、持久化、commit 回應不明測試，以及受控 Gmail／Sheets E2E；自訂 Message-ID 是否保留仍待實測。
-6. 人工 unknown 核對與補償操作規則；未決寄件全社團暫停及 confirmed_not_sent 映射仍待確認，不在此放寬。
+6. 實作已確認的人工 unknown 結論：confirmed_not_sent→failed、confirmed_sent→sent，保留 resolution 與衝突事件，禁止舊 worker 覆寫。
 
 官方格式參考：[Gmail MIME 與 base64url](https://developers.google.com/workspace/gmail/api/guides/sending)、
 [Gmail send](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send)、

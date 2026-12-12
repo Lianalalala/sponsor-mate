@@ -26,7 +26,7 @@ export function mailFixture(): Mutable<OfflineMailContext> {
     source: "trusted_server", draft, review: null,
     vendor: { clubId: draft.clubId, vendorId: draft.vendor.id!, revision: "vendor-v1",
       stopContact: { status: "confirmed", value: false } },
-    history: [], historyScope: { clubId: draft.clubId, completeness: "complete" },
+    history: [], quota: { source: "mail_send_attempt", clubId: draft.clubId, date: "2026-12-01", used: 0, complete: true },
     preSend: {
       references: {
         revision: "reference-v1", vendor: { status: "confirmed", value: structuredClone(draft.vendor) },

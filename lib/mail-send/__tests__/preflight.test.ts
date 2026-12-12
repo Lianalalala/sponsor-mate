@@ -22,7 +22,7 @@ function fixture(approval: "missing" | "pending" | "approved" = "approved"): Mut
   }
   return structuredClone({
     source: mail.source, actor, draft: mail.draft, review: mail.review, vendor: mail.vendor,
-    preSend: mail.preSend, history: { ...mail.historyScope, records: mail.history }, now: NOW,
+    preSend: mail.preSend, quota: { source: "mail_send_attempt", clubId: "club-a", date: "2026-12-01", used: 0, complete: true }, now: NOW,
   });
 }
 
@@ -99,27 +99,26 @@ describe("共用寄信 Preflight（只做 Neon 原子交易前的預檢）", () 
   }
 
   it("每日 29 封可預檢，30 封阻擋；仍不占用額度", () => {
-    const input = fixture(); input.history.records = Array.from({ length: 29 }, (_, n) => history(n));
+    const input = fixture(); input.quota!.used = 29;
     assert.equal(checkMailSendPreflight(input).status, "prechecked");
-    input.history.records.push(history(29));
-    blocked(input, "quota"); assert.equal(input.history.records.length, 30);
+    input.quota!.used = 30;
+    blocked(input, "quota"); assert.equal(input.quota!.used, 30);
   });
 
   it("每日額度沿用台灣日期；UTC 前一天的紀錄仍計入台灣當日", () => {
     const input = fixture(); input.now = "2026-12-02T00:30:00+08:00";
-    input.history.records = Array.from({ length: 30 }, (_, n) => ({ ...history(n), sentAt: "2026-12-01T16:00:00Z" }));
+    input.quota!.date = "2026-12-02"; input.quota!.used = 30;
     blocked(input, "quota");
   });
 
-  it("歷史有 unknown 或無效成功證據時保守阻擋", () => {
-    for (const status of ["待確認", "寄送中", "成功"] as const) {
-      const input = fixture(); input.history.records = [{ ...history(), status, gmailMessageId: null }];
-      blocked(input, "quota");
-    }
+  it("可信 Attempt 額度含另一草稿 unknown，仍可預檢；不把④重複計入", () => {
+    const input = fixture(); input.quota!.used = 1;
+    const extra = { history: { records: Array.from({ length: 30 }, (_, n) => history(n)) } };
+    assert.equal(checkMailSendPreflight(Object.assign(input, extra)).status, "prechecked");
   });
 
   it("目前時間未知不能通過額度初檢", () => {
-    const input = fixture(); input.now = "invalid"; blocked(input, "quota");
+    const input = fixture(); input.now = "invalid"; blocked(input, "quota_unconfirmed");
   });
 
   for (const [label, mutate] of [
@@ -140,12 +139,10 @@ describe("共用寄信 Preflight（只做 Neon 原子交易前的預檢）", () 
     blocked({ ...fixture(), source: "untrusted" }, "untrusted_source");
     const missingSource = fixture(); delete (missingSource as Partial<Mutable<MailSendPreflightInput>>).source;
     blocked(missingSource, "untrusted_source");
-    for (const history of [undefined, { clubId: "club-b", completeness: "complete", records: [] },
-      { clubId: "club-a", completeness: "unknown", records: [] },
-      { clubId: "club-a", completeness: "complete", records: null },
-      { clubId: "club-a", completeness: "complete", records: [{ clubId: "club-b" }] },
-      { clubId: "club-a", completeness: "complete", records: new Array(1) }]) {
-      blocked({ ...fixture(), history } as MailSendPreflightInput, "history_unconfirmed");
+    const valid = fixture().quota!;
+    for (const quota of [undefined, null, { ...valid, clubId: "club-b" }, { ...valid, complete: false },
+      { ...valid, source: "sheets" }, { ...valid, date: "2026-11-30" }, { ...valid, used: NaN }, { ...valid, used: -1 }]) {
+      blocked({ ...fixture(), quota } as MailSendPreflightInput, "quota_unconfirmed");
     }
   });
 

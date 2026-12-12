@@ -7,4 +7,6 @@ export { getClubDeliveryDependencies } from "./club-delivery-deps.ts";
 export type { ClubDeliveryDependencies } from "./club-delivery-deps.ts";
 export type { AttachmentVersionSource, AttachmentVersionRequest, LockedAttachment } from "./mime.ts";
 export { createGoogleMailWritebackWorker } from "../sheets/mail-writeback.ts";
+export { createMailWritebackKickoff } from "../sheets/mail-writeback-kickoff.ts";
+export type { MailWritebackKickoffResult, MailWritebackRunner } from "../sheets/mail-writeback-kickoff.ts";
 export type * from "../sheets/mail-writeback-contract.ts";

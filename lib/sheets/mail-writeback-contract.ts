@@ -1,4 +1,4 @@
-import type { ApprovedMailReview, ReviewDraft } from "../mail-review/types.ts";
+import type { ApprovedMailReview, AttachmentMetadata, ReviewDraft } from "../mail-review/types.ts";
 import type { ExpectedDraftVersion } from "../mail-storage/types.ts";
 import type { GmailSentEvidence, MailSendAttempt, PersistedSendDispatch, SendAttemptExecution, SendAttemptRequest,
   SendAttemptSession } from "../mail-send/attempts.ts";
@@ -19,7 +19,7 @@ export interface SentMailSnapshot {
   readonly relation: { readonly clubId: string; readonly recordId: string; readonly vendorId: string; readonly eventId: string };
   /** 必須是已存在、可存取的受控版本參照；缺少時保留待回寫，不能虛構 Drive 封存。 */
   readonly contentVersion: (ExpectedDraftVersion & { readonly reference: string }) | null;
-  readonly attachmentVersions: readonly (AttachmentVersionRequest & { readonly fileName: string; readonly sha256: string })[];
+  readonly attachmentVersions: readonly (AttachmentVersionRequest & AttachmentMetadata)[];
   readonly kind: "首次邀約" | "催信" | "其他外寄";
   readonly summary: string;
   readonly createdBy: string;
@@ -55,6 +55,29 @@ export type MailWritebackResult = MailWritebackOutcome | { readonly status: "blo
 export type MailWritebackClaimResult = { readonly status: "claimed"; readonly value: MailWritebackClaim } |
   { readonly status: "complete" } | { readonly status: "blocked"; readonly code: MailWritebackCode };
 
+/** Store 持久化狀態；worker 的 unknown／conflict 都必須保存為 needs_review。 */
+export function writebackPersistenceState(outcome: MailWritebackOutcome): "complete" | "pending" | "needs_review" {
+  return outcome.status === "complete" ? "complete" : outcome.status === "pending" ? "pending" : "needs_review";
+}
+export type WritebackTrigger = "after_sent_commit" | "authorized_retry";
+export interface CommittedWritebackJob {
+  readonly source: "committed_sent_outbox";
+  readonly status: "pending" | "needs_review";
+  readonly attemptId: string;
+  readonly jobId: string;
+  readonly clubId: string;
+  readonly mailId: string;
+  readonly spreadsheetId: string;
+}
+/** 只讀接線接口，不實作 claim／lease／Outbox。必須從交易B已提交的 sent＋唯一 outbox 讀取。 */
+export interface MailWritebackKickoffStore {
+  /** 獨立讀取 committed 資料，重查 Session／目前社團／觸發權限；人工重試須有管理能力。 */
+  readCommittedOutbox(request: SendAttemptRequest, session: SendAttemptSession, trigger: WritebackTrigger): Promise<
+    { readonly status: "ready"; readonly job: CommittedWritebackJob } |
+    { readonly status: "complete" } | { readonly status: "blocked"; readonly code: MailWritebackCode }
+  >;
+}
+
 /**
  * Neon 接線契約，尚無正式實作。markSendSent 須同交易建立固定 mailId 的 pending 工作，避免 sent 後中斷漏補償。
  * 唯一鍵至少涵蓋 (clubId, mailId)、attemptId；所有 worker 與欄位修改者採一致鎖順序。
@@ -63,7 +86,7 @@ export type MailWritebackClaimResult = { readonly status: "claimed"; readonly va
  * Worker 另以注入的 getSpreadsheetId 在 Google 操作前重查；不一致停止，不能藉此遷移工作到另一份 Sheet。
  * 不可因 lease 到期、讀回缺列或 finish 失敗而重新授予 append；可能遲到的原 Google 請求仍會完成。
  * 新 claim 須使舊 version 失效；已開始的工作只可 reconcile_only，未曾開始的 pending 才可再次處理。
- * finish 為條件式持久化，不可修改寄送作業 sent；unknown/conflict 維持人工核對，無自動重寄或盲目 append。
+ * finish 為條件式持久化，不可修改寄送作業 sent；unknown/conflict 必須保存 needs_review，無自動重寄或盲目 append。
  */
 export interface MailWritebackStore {
   claim(request: SendAttemptRequest, session: SendAttemptSession): Promise<MailWritebackClaimResult>;

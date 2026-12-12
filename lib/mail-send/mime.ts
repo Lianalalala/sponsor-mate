@@ -94,7 +94,10 @@ export async function buildMailMime(input: {
     base64Lines(Buffer.from(draft.body.replace(/\r\n|\r|\n/g, "\r\n"), "utf8"))].join("\r\n");
   const parts: string[] = [];
   for (const file of draft.attachments) {
-    if (!nonempty(file.fileRef) || !nonempty(file.version)) throw new MailMimeError("invalid_attachment");
+    const manifest = file.metadata;
+    if (!nonempty(file.fileRef) || !nonempty(file.version) || !manifest ||
+      !Number.isSafeInteger(manifest.byteLength) || manifest.byteLength < 1 ||
+      !/^[a-f0-9]{64}$/.test(manifest.sha256)) throw new MailMimeError("invalid_attachment");
     const binding = { clubId: draft.clubId, draftId: draft.id, draftRevision: draft.revision,
       fileRef: file.fileRef, version: file.version };
     let loaded: LockedAttachment;
@@ -107,7 +110,9 @@ export async function buildMailMime(input: {
       throw new MailMimeError("invalid_attachment");
     }
     const bytes = Uint8Array.from(loaded.bytes);
-    if (createHash("sha256").update(bytes).digest("hex") !== loaded.sha256) throw new MailMimeError("invalid_attachment");
+    if (loaded.fileName !== manifest.fileName || loaded.contentType !== manifest.contentType ||
+      bytes.byteLength !== manifest.byteLength || loaded.sha256 !== manifest.sha256 ||
+      createHash("sha256").update(bytes).digest("hex") !== manifest.sha256) throw new MailMimeError("invalid_attachment");
     parts.push([`Content-Type: ${loaded.contentType}`, "Content-Transfer-Encoding: base64",
       `Content-Disposition: attachment;\r\n ${filenameParameters(loaded.fileName)}`, "", base64Lines(bytes)].join("\r\n"));
   }

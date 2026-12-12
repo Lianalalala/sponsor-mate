@@ -31,7 +31,8 @@
 | `daysSinceLastSuccessfulSend` | 上述統計加台灣日曆天差；無成功、無效時間或未來時間回傳 null |
 | `classifyInvitation` | `initial_invitation`／`subsequent_contact`／`needs_review` |
 | `evaluateFollowUp` | `recommended`、中文原因與代碼、寄信歷史 |
-| `evaluateDailyQuota` | 今日成功數、剩餘額度、未決數、`shouldPause`、核對需求及原因 |
+| `evaluateDailyQuota` | ④歷史估計／資料核對；可另提供 Attempt 快照，二者不相加 |
+| `evaluateAttemptQuota` | 正式 Preflight／交易內共用的可信 Attempt 快照檢查，完整性／社團／日期不符則阻擋 |
 | `toTaipeiDate`／`calendarDaysBetween` | 台灣日期／日曆天差；無效輸入回傳 null |
 
 ## 成功證據與上限
@@ -57,9 +58,11 @@
 `maxFollowUps` 只計成功的「催信」，首次邀約不算，故首次 1 封＋催信 2 次共 3 封。
 「其他外寄」計入成功總數、每日額度及最後成功時間，但不當成催信。
 
-每社團每日 30 封是既有產品規則。29 封成功＋1 封待確認時，`remaining` 仍為 1，
-但 `shouldPause` 和 `requiresReconciliation` 皆為 true；不能只讀 remaining 就寄送。
-本次保守策略：同社團任何寄送中／待確認紀錄都暫停新增寄送，跨午夜不解除。
+每社團每日 30 封包含 sending／unknown 的占用；29 封成功＋1 封待確認時，`remaining=0`、`shouldPause=true`。
+少量未決會令 `requiresReconciliation=true`，但不會單獨令 `shouldPause=true`；只阻擋相同 clubId＋draftId，跨 revision 亦同。
+資料完整性／成功證據異常仍須暫停核對，與個別未決不同；confirmed_not_sent→failed 釋放額度，confirmed_sent→sent 不偽造 API ID。
+正式 Preflight 和 reserve 只採 Liana Store 的 `source=mail_send_attempt`、clubId／台灣日期／used／complete 快照，不能與④相加。
+未提供快照的 `evaluateDailyQuota` 是 `sheet_history_estimate`，不構成正式寄送授權；人工確認已寄出但缺 API ID 的④統計仍呈現需核對，不能反過來重算 Neon 額度。
 資料異常時統計僅反映可確認部分，remaining 不代表安全可用額度。
 
 ## 接線限制

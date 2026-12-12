@@ -2,7 +2,7 @@
 import { serializeDraftVersion } from "../mail-storage/version-envelope.ts";
 import type { ExpectedDraftVersion } from "../mail-storage/types.ts";
 import { checkPreSend } from "../pre-send/index.ts";
-import { DAILY_SEND_LIMIT } from "../rules/daily-limit.ts";
+import { evaluateAttemptQuota } from "../rules/daily-limit.ts";
 import { parseInstant, toTaipeiDate } from "../rules/time.ts";
 import { evaluateSendGuards } from "./guards.ts";
 import type { AttemptTransactionSnapshot, MailSendAttempt, ReserveSendAttemptRequest, SendAttemptBinding, SendAttemptErrorCode, SendAttemptResult } from "./attempts.ts";
@@ -56,11 +56,9 @@ export function checkAttemptReservation(
     if (snapshot.draftInFlight) return failure("attempt_pending");
     if (snapshot.draftAlreadySent) return failure("already_sent");
     const quotaDate = toTaipeiDate(snapshot.now)!;
-    const quota = snapshot.quota;
-    if (!quota || quota.complete !== true || quota.date !== quotaDate || !Number.isSafeInteger(quota.used) || quota.used < 0) {
-      return failure("quota_unconfirmed");
-    }
-    if (quota.used >= DAILY_SEND_LIMIT) return failure("quota_full");
+    const quota = evaluateAttemptQuota({ clubId: actor.clubId, now: snapshot.now, quota: snapshot.quota });
+    if (quota.status === "unconfirmed") return failure("quota_unconfirmed");
+    if (quota.status === "full") return failure("quota_full");
     return Object.freeze({ ok: true, value: Object.freeze({ quotaDate, binding: Object.freeze({
       actorId: actor.id, clubId: actor.clubId, draftId: mail.draft.id, draftRevision: mail.draft.revision,
       vendorId: mail.draft.vendor.id!, vendorRevision: mail.vendor!.revision, eventId: mail.draft.event.id,

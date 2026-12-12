@@ -35,6 +35,14 @@ describe("④正式 25 欄 Mapper（可信持久化 sent 才能使用）", () =>
       by: "fixture-lead", at: s.sentAt, conclusion: "confirmed_sent",
     } } }), MailRowError);
   });
+  it("人工 sent 缺API證據的工作不可偽造ID回寫，保存 needs_review 且不改 sent", async () => {
+    const h = deliveryHarness(); const { attempt } = await h.send(); const job = h.jobs.get(attempt.id)!;
+    job.snapshot = { ...job.snapshot, attempt: { ...job.snapshot.attempt, gmailMessageId: null,
+      resolution: { by: "fixture-lead", at: job.snapshot.sentAt, conclusion: "confirmed_sent" } } };
+    assert.equal((await h.worker.writeSentAttempt({ attemptId: attempt.id }, deliverySession)).status, "conflict");
+    assert.equal(job.persistedState, "needs_review"); assert.equal(h.sheets.appends, 0);
+    assert.equal(h.state.attempts.get(attempt.id)!.record.status, "sent"); assert.equal(h.gmailRequests.length, 1);
+  });
   for (const field of ["clubId", "vendorId", "eventId", "recordId"] as const) {
     it(`往來關聯 ${field} 不符時停止`, async () => {
       const h = deliveryHarness(); const { attempt } = await h.send(); const s = h.jobs.get(attempt.id)!.snapshot;
