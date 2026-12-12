@@ -14,7 +14,7 @@ import { readExistingSheets } from "../sheets/existing-read.ts";
 import type { LanguageModel } from "ai";
 import { buildReviewDraft, checkEdit, driveFileIdFromLink } from "./compose.ts";
 import { writeInvitation } from "./ai.ts";
-import { approveDraft, createDraft, findDraftId, saveEdit } from "./store.ts";
+import { approveDraft, createDraft, findDraftId, replaceDraft, saveEdit } from "./store.ts";
 
 export async function loadVendors(lead: Lead) {
   const sheet = await openClubSheet({ id: lead.id, email: lead.email, name: "", role: "pr_lead", clubId: lead.clubId });
@@ -25,16 +25,9 @@ export async function loadVendors(lead: Lead) {
 /** 企劃書 PDF 在同一次請求裡只下載一次 */
 const pdfCache = new Map<string, Promise<Uint8Array | null>>();
 
-export async function generateDraft(
-  lead: Lead,
-  eventId: string,
-  vendorId: string,
-  model: LanguageModel,
-): Promise<{ status: "created" | "exists"; draftId: string }> {
+/** 從社團試算表讀最新的廠商、活動、企劃書，請 AI 寫一封邀約信；回傳組 ReviewDraft 需要的資料 */
+async function composeInvitation(lead: Lead, eventId: string, vendorId: string, model: LanguageModel) {
   const db = getDb();
-  const existing = await findDraftId(db, lead.clubId, eventId, vendorId);
-  if (existing) return { status: "exists", draftId: existing };
-
   const [events, vendors, profile, club] = await Promise.all([
     listEvents(lead),
     loadVendors(lead),
@@ -85,24 +78,44 @@ export async function generateDraft(
   const checked = checkEdit(written.subject, written.body);
   if (!checked.ok) throw new EventError("AI 寫的信格式不對，請再試一次。");
 
-  const draftId = await createDraft(db, {
-    clubId: lead.clubId,
-    eventId,
-    vendorId,
-    createdBy: lead.email,
-    make: (id) =>
-      buildReviewDraft({
-        draftId: id,
-        clubId: lead.clubId,
-        revision: 1,
-        vendor: { id: vendor.id, name: vendor.name, email: vendor.email },
-        event: { id: event.id, name: event.name, date: event.date },
-        proposal: fileId ? { fileId, version: proposalVersion, metadata } : null,
-        subject: checked.subject,
-        body: checked.body,
-      }),
-  });
+  return (draftId: string, revision: number) =>
+    buildReviewDraft({
+      draftId,
+      clubId: lead.clubId,
+      revision,
+      vendor: { id: vendor.id, name: vendor.name, email: vendor.email },
+      event: { id: event.id, name: event.name, date: event.date },
+      proposal: fileId ? { fileId, version: proposalVersion, metadata } : null,
+      subject: checked.subject,
+      body: checked.body,
+    });
+}
+
+export async function generateDraft(
+  lead: Lead,
+  eventId: string,
+  vendorId: string,
+  model: LanguageModel,
+): Promise<{ status: "created" | "exists"; draftId: string }> {
+  const db = getDb();
+  const existing = await findDraftId(db, lead.clubId, eventId, vendorId);
+  if (existing) return { status: "exists", draftId: existing };
+  const make = await composeInvitation(lead, eventId, vendorId, model);
+  const draftId = await createDraft(db, { clubId: lead.clubId, eventId, vendorId, createdBy: lead.email, make: (id) => make(id, 1) });
   return { status: "created", draftId };
+}
+
+/**
+ * 用試算表最新的廠商、活動資料重寫一封草稿（12/12：例如廠商改名後，舊草稿會被寄前檢核擋下）。
+ * 存成新版本，舊的核准自動失效，要公關長重新看過再核准。已寄出或寄送中的信不能重寫。
+ */
+export async function regenerateDraft(lead: Lead, draftId: string, expectedRevision: number, model: LanguageModel): Promise<number> {
+  const db = getDb();
+  const row = await db.selectFrom("mail_draft").select(["vendor_id", "activity_id"])
+    .where("id", "=", draftId).where("club_id", "=", lead.clubId).executeTakeFirst();
+  if (!row) throw new EventError("找不到這封草稿，請重新整理。");
+  const make = await composeInvitation(lead, row.activity_id, row.vendor_id, model);
+  return replaceDraft(db, { clubId: lead.clubId, draftId, expectedRevision, actor: lead.email, make: (revision) => make(draftId, revision) });
 }
 
 export async function editDraft(lead: Lead, draftId: string, revision: number, subject: unknown, body: unknown): Promise<number> {

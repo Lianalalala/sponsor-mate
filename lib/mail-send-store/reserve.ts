@@ -19,6 +19,7 @@ import type {
   SendAttemptResult, SendAttemptSession,
 } from "../mail-send/attempts.ts";
 import { checkMailSendPreflight, type MailSendPreflightReason } from "../mail-send/preflight.ts";
+import { checkPreSend } from "../pre-send/index.ts";
 import type { MemberRole } from "../members.ts";
 import type { ExpectedDraftVersion } from "../mail-storage/types.ts";
 import { toTaipeiDate } from "../rules/time.ts";
@@ -44,6 +45,12 @@ export type LoadSheetReference = (who: SessionMember, ids: { vendorId: string; e
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const fail = (code: SendAttemptErrorCode): SendAttemptResult<never> => Object.freeze({ ok: false, code });
+
+/** 只記失敗在哪一步和錯誤代碼／訊息（資料庫、Google 的錯誤訊息不含 token 或信件內容） */
+export function logSendError(stage: string, error: unknown) {
+  const e = error as { name?: string; code?: string; constraint?: string; status?: number; message?: string } | null;
+  console.error(`mail-send: ${stage} 失敗`, e?.name ?? "unknown", e?.code ?? "", e?.constraint ?? "", e?.status ?? "", (e?.message ?? "").slice(0, 200));
+}
 
 /**
  * 用 Better Auth 的 session id 重查：Session 沒過期、Email 已驗證、還在成員名單上。
@@ -99,6 +106,7 @@ export async function reserveInTransaction(
     .executeTakeFirst();
   if (!row) return fail("not_found");
   if (reference.clubId !== club.id || reference.vendor?.id !== row.vendor_id || reference.event?.id !== row.activity_id) {
+    console.error("mail-send: 社團試算表找不到這封信的廠商或活動", { vendorFound: Boolean(reference.vendor), eventFound: Boolean(reference.event) });
     return fail("unavailable");
   }
 
@@ -148,7 +156,14 @@ export async function reserveInTransaction(
 
   // 在鎖裡用最新資料重跑完整 Preflight（D-033），再跑交易用的版本／額度／防重複檢查
   const preflight = checkMailSendPreflight({ source: "trusted_server", actor, draft, review, vendor, preSend, quota, now: nowIso });
-  if (preflight.status !== "prechecked") return fail(PREFLIGHT_CODE[preflight.reason] ?? "unavailable");
+  if (preflight.status !== "prechecked") {
+    if (preflight.reason === "pre_send") {
+      // 只印沒過的檢查代碼（例如 vendor.name_mismatch），不印 Email 或信件內容
+      const codes = checkPreSend({ ...preSend, draft }).findings.filter((f) => f.status !== "pass").map((f) => f.code);
+      console.error("mail-send: 寄前檢核沒過", codes.join(", "));
+    }
+    return fail(PREFLIGHT_CODE[preflight.reason] ?? "unavailable");
+  }
   const checked = checkAttemptReservation(request, {
     source: "locked_transaction", actor, quota, now: nowIso,
     mail: { draft, review, currentVersion, approvedVersion, vendor, preSend },
@@ -198,7 +213,8 @@ export async function reserveSendAttempt(
     });
     if (typeof found === "string") return fail(found);
     reference = await loadReference(found.who, { vendorId: found.row.vendor_id, eventId: found.row.activity_id });
-  } catch {
+  } catch (error) {
+    logSendError("讀取 Session／草稿／社團試算表", error);
     return fail("unavailable");
   }
 
@@ -206,6 +222,8 @@ export async function reserveSendAttempt(
     return await runTransaction((trx) => reserveInTransaction(trx, { request: clean, session, reference }));
   } catch (error) {
     // commit 結果不明也走這裡：回失敗，呼叫端不能去寄 Gmail
-    return fail(codeForDbError(error));
+    const code = codeForDbError(error);
+    if (code === "unavailable") logSendError("交易A（登記寄送）", error);
+    return fail(code);
   }
 }

@@ -47,8 +47,18 @@ export async function writeInvitation(model: LanguageModel, input: InvitationInp
       "署名照這個格式：社團名稱 公關部、寄件人姓名（職稱）、社團信箱，各一行。",
       "「為什麼適合這家廠商」只能根據廠商名稱和企劃書合理推想，不要編造廠商過去的合作、數據或任何沒有提供的事實。",
       "不要編造活動的人數、日期、金額、回饋內容；資料裡沒有的就不要寫。不要放任何連結。內文控制在 350～600 字。",
+      "中文和數字、英文之間不要加空格（例如寫「2025年1月4日18:30至21:30」「10分鐘」「400至500人」），收信軟體會在空格處把純文字信折行。",
     ].join("\n"),
     messages: [{ role: "user", content }],
   });
-  return { subject: output.subject.trim(), body: output.body.trim() };
+  return { subject: tightenCjkSpacing(output.subject.trim()), body: tightenCjkSpacing(output.body.trim()) };
+}
+
+// 中文字（含全形標點）跟數字／英文之間的半形空格拿掉：收信軟體會在空格處把純文字信折行（12/12 實際遇到）。
+// 只處理 AI 寫的內容；換行和英文單字之間的空格不動。
+const CJK = "\\u3000-\\u303f\\u3400-\\u9fff\\uff00-\\uffef";
+export function tightenCjkSpacing(text: string): string {
+  return text
+    .replace(new RegExp(`([${CJK}]) +(?=[0-9A-Za-z])`, "gu"), "$1")
+    .replace(new RegExp(`([0-9A-Za-z%]) +(?=[${CJK}])`, "gu"), "$1");
 }

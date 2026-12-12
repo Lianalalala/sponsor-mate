@@ -5,6 +5,9 @@ import { Suspense } from "react";
 import { CATALOG_KINDS, getWorkspaceCatalog, type CatalogKind } from "@/lib/workspace/catalog";
 import CatalogNotice from "../catalog-notice";
 import CatalogView from "../catalog-view";
+import VendorAddForm from "../vendor-add-form";
+import VendorEditForm from "../vendor-edit-form";
+import { getCurrentUser } from "@/lib/current-member";
 
 export const metadata: Metadata = { title: "社團資料", robots: { index: false, follow: false } };
 
@@ -21,8 +24,15 @@ async function CatalogContent(props: PageProps<"/workspace/[kind]">) {
   if (result.status !== "ready") return <CatalogNotice status={result.status} />;
   const selected = typeof search.id === "string" ? result.catalog[kind].rows.find(r => r.id === search.id) : undefined;
   if (typeof search.id === "string" && !selected) notFound();
-  return <CatalogView catalog={result.catalog} kind={kind} query={typeof search.q === "string" ? search.q.slice(0, 120) : ""}
-    activity={typeof search.activity === "string" ? search.activity : ""} page={Number(search.page ?? 1)} selected={selected} />;
+  // 12/12：公關長可以在「廠商」頁手動新增廠商（API 也會再檢查是不是公關長）
+  const canAdd = kind === "vendors" && (await getCurrentUser(await headers()))?.role === "pr_lead";
+  const v = selected?.values ?? {};
+  const edit = canAdd && selected ? <VendorEditForm key={selected.id} initial={{
+    id: selected.id, name: v["廠商名稱"] ?? "", email: v["Email"] ?? "", phone: v["電話"] ?? "",
+    contactPerson: v["聯絡窗口"] ?? "", note: v["備註"] ?? "", stopContact: v["廠商主動要求停止聯絡"] === "是",
+  }} /> : null;
+  return <>{canAdd && !selected && <VendorAddForm />}{edit}<CatalogView catalog={result.catalog} kind={kind} query={typeof search.q === "string" ? search.q.slice(0, 120) : ""}
+    activity={typeof search.activity === "string" ? search.activity : ""} page={Number(search.page ?? 1)} selected={selected} /></>;
 }
 
 export default function CatalogPage(props: PageProps<"/workspace/[kind]">) {

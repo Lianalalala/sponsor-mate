@@ -20,7 +20,7 @@ import type {
 import type { MailDeliveryStore } from "../mail-send/gmail-adapter.ts";
 import { checkGmailSentTransition, verifyPreDispatchNotSentEvidence } from "../mail-send/result-checks.ts";
 import type { ExpectedDraftVersion } from "../mail-storage/types.ts";
-import { readSessionMember, reserveSendAttempt, transactionOf, type LoadSheetReference, type RunTransaction, type SessionMember } from "./reserve.ts";
+import { logSendError, readSessionMember, reserveSendAttempt, transactionOf, type LoadSheetReference, type RunTransaction, type SessionMember } from "./reserve.ts";
 
 type Trx = Transaction<Database>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,24 +31,25 @@ const ok = <T>(value: T): SendAttemptResult<T> => Object.freeze({ ok: true, valu
 /** ④「信件 ID」：由寄送作業 ID 固定產生，重試也不會變 */
 export const mailIdFor = (attemptId: string) => `M-${attemptId}`;
 
-async function lockAttempt(trx: Trx, attemptId: string, clubId: string) {
+async function lockAttempt(trx: Trx | Kysely<Database>, attemptId: string, clubId: string, lock = true) {
   if (!UUID.test(attemptId)) return null;
-  return trx
+  const q = trx
     .selectFrom("mail_send_attempt as a")
     .innerJoin("mail_draft as d", "d.id", "a.draft_id")
     .select([
       "a.id", "a.club_id", "a.draft_id", "a.revision", "a.digest", "a.status", "a.message_id_header", "a.gmail_message_id",
       "a.requested_by", "a.started_at", "a.updated_at", "a.resolution", "a.resolved_by", "a.resolved_at", "a.request_id",
-      "a.version", "a.execution_id", "a.execution_version", "a.http_started_at", "a.vendor_revision", "a.reference_revision",
+      "a.version", "a.execution_id", "a.execution_version", "a.http_started_at", "a.vendor_revision", "a.reference_revision", "a.finished_at",
       sql<string>`a.quota_date::text`.as("quota_date"),
       "d.vendor_id", "d.activity_id", "d.approved_revision", "d.approved_digest",
       sql<boolean>`now() - a.started_at > ${`${SEND_ATTEMPT_STALE_AFTER_MS} milliseconds`}::interval`.as("stale"),
     ])
     .where("a.id", "=", attemptId)
-    .where("a.club_id", "=", clubId)
-    .forUpdate("a")
-    .executeTakeFirst();
+    .where("a.club_id", "=", clubId);
+  return (lock ? q.forUpdate("a") : q).executeTakeFirst();
 }
+/** 不上鎖地讀一筆寄送作業（④回寫組 SentMailSnapshot 用） */
+export const loadAttemptRow = (db: Kysely<Database>, attemptId: string, clubId: string) => lockAttempt(db, attemptId, clubId, false);
 type AttemptRow = NonNullable<Awaited<ReturnType<typeof lockAttempt>>>;
 
 const iso = (value: unknown) => (value as Date).toISOString();
@@ -105,7 +106,8 @@ async function finishExecution(
       if (!row || row.status !== "sending" || !sameExecution(row, execution)) return fail("state_conflict");
       return run(trx, row);
     });
-  } catch {
+  } catch (error) {
+    logSendError("寄送作業（記錄結果）", error);
     return fail("unavailable");
   }
 }
@@ -136,7 +138,8 @@ export function createNeonMailSendStore(deps: {
         if (row.requested_by !== who.email || !(await canSendNow(trx, who))) return fail("access_denied");
         return run(trx, row, who);
       });
-    } catch {
+    } catch (error) {
+      logSendError("寄送作業（領取／開始呼叫 Gmail）", error);
       return fail("unavailable");
     }
   }
@@ -224,8 +227,9 @@ export function createNeonMailSendStore(deps: {
           }).execute();
           return reloadView(trx, row);
         });
-      } catch {
+      } catch (error) {
         // commit 結果不明：Adapter 不會再呼叫 Gmail；這一列會留在 sending／unknown 等人工確認
+        logSendError("交易B（寄出成功）", error);
         return fail("unavailable");
       }
     },

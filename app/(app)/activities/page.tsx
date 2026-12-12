@@ -52,7 +52,7 @@ async function Activities() {
                     )}
                   </p>
                 </div>
-                <Link href={`/activities/${encodeURIComponent(event.id)}/mail`} className="rounded-lg bg-rose-strong px-3 py-1 text-sm font-medium text-white hover:bg-rose-hover">
+                <Link href={`/mail?event=${encodeURIComponent(event.id)}`} className="rounded-lg bg-rose-strong px-3 py-1 text-sm font-medium text-white hover:bg-rose-hover">
                   邀約信
                 </Link>
                 <StatusSelect eventId={event.id} status={event.status} />

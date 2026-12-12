@@ -1,26 +1,31 @@
-import { headers } from "next/headers";
-import Link from "next/link";
+import type { Metadata } from "next";
 import { Suspense } from "react";
-import { getWorkspaceCatalog, CATALOG_KINDS, CATALOG_LABELS } from "@/lib/workspace/catalog";
-import CatalogNotice from "@/app/(app)/workspace/catalog-notice";
-import { requireRole } from "../require-role";
 
-export const metadata = { title: "社團首頁", robots: { index: false } };
-async function Dashboard() {
-  await requireRole("pr_lead");
-  const result = await getWorkspaceCatalog(await headers());
-  if (result.status !== "ready") return <CatalogNotice status={result.status} />;
-  return <main className="px-4 py-8 sm:px-8">
-    <h1 className="text-2xl font-semibold">社團首頁</h1>
-    <p className="mt-2 text-ink-muted">以下筆數來自已核對的社團資料庫。</p>
-    <div className="mt-6 grid gap-4 sm:grid-cols-3">{CATALOG_KINDS.map(kind => <Link key={kind} href={`/workspace/${kind}`} prefetch={false} className="rounded-xl border border-line bg-white p-5">
-      <span>{CATALOG_LABELS[kind]}</span><strong className="mt-2 block text-3xl">{result.catalog[kind].rows.length}</strong><span className="mt-3 block text-sm">查看與搜尋 →</span>
-    </Link>)}</div>
-    <nav aria-label="公關長操作" className="mt-6 flex flex-wrap gap-4">
-      <Link href="/import" className="rounded-lg bg-rose-strong px-4 py-3 text-white">DWM 匯入舊資料</Link>
-      <Link href="/members" className="rounded-lg border border-line-strong bg-white px-4 py-3">成員與權限</Link>
-      <Link href="/start" className="px-4 py-3 underline">社團設定流程</Link>
-    </nav>
-  </main>;
+import { getDb } from "@/lib/db";
+import { readProfile } from "@/lib/onboarding/store";
+
+import { requireRole } from "../require-role";
+import AgentPanel from "./agent-panel";
+
+export const metadata: Metadata = { title: "首頁", robots: { index: false } };
+
+// 首頁（12/12 改版）：打開就是跟 Agent 對話。側邊欄負責追蹤狀態與手動操作的入口。
+function greetingFor(now: Date): string {
+  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Taipei", hour: "numeric", hourCycle: "h23" }).format(now));
+  return hour < 5 ? "夜深了" : hour < 11 ? "早安" : hour < 14 ? "午安" : hour < 18 ? "午安" : "晚安";
 }
-export default function DashboardPage() { return <Suspense fallback={<p role="status">正在核對社團資料…</p>}><Dashboard /></Suspense>; }
+
+async function Home() {
+  const user = await requireRole("pr_lead");
+  const profile = await readProfile(getDb(), user.id).catch(() => null);
+  const name = profile?.displayName || user.name || "";
+  return <AgentPanel greeting={`${greetingFor(new Date())}${name ? `，${name}` : ""}。今天要處理什麼？`} />;
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<p role="status" className="px-8 py-6 text-ink-muted">正在確認登入狀態…</p>}>
+      <Home />
+    </Suspense>
+  );
+}

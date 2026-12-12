@@ -61,6 +61,18 @@ export async function listDrafts(db: Kysely<Database>, clubId: string, eventId: 
   return out;
 }
 
+/** 讀一封草稿的目前版本（重寫後給對話卡片更新內容用） */
+export async function getDraft(db: Kysely<Database>, clubId: string, draftId: string): Promise<ReviewDraft | null> {
+  const row = await db
+    .selectFrom("mail_draft as d")
+    .innerJoin("mail_draft_revision as r", (join) => join.onRef("r.draft_id", "=", "d.id").onRef("r.revision", "=", "d.current_revision"))
+    .select(["d.current_revision", "r.content", "r.digest"])
+    .where("d.id", "=", draftId)
+    .where("d.club_id", "=", clubId)
+    .executeTakeFirst();
+  return row ? deserialize(row, { draftId, clubId, revision: row.current_revision }) : null;
+}
+
 export async function findDraftId(db: Kysely<Database>, clubId: string, eventId: string, vendorId: string): Promise<string | null> {
   const row = await db
     .selectFrom("mail_draft")
@@ -135,6 +147,49 @@ export async function saveEdit(
       await trx
         .insertInto("mail_review_event")
         .values({ draft_id: input.draftId, revision: row.approved_revision, digest: row.approved_digest, action: "invalidate", actor: null, note: "draft_changed" })
+        .execute();
+    }
+    await sql`set constraints all immediate`.execute(trx);
+    return next;
+  });
+}
+
+/**
+ * 整封換成新內容（用最新資料重寫）：新增下一版、清掉核准、寫一筆 invalidate 事件（跟 saveEdit 相同）。
+ * 已寄出、寄送中或結果不明的信不能重寫。
+ */
+export async function replaceDraft(
+  db: Kysely<Database>,
+  input: { clubId: string; draftId: string; expectedRevision: number; actor: string; make: (revision: number) => ReviewDraft },
+): Promise<number> {
+  return db.transaction().execute(async (trx) => {
+    const row = await trx
+      .selectFrom("mail_draft")
+      .select(["current_revision", "approved_revision", "approved_digest"])
+      .where("id", "=", input.draftId)
+      .where("club_id", "=", input.clubId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!row) throw new DraftStoreError("找不到這封草稿，請重新整理。");
+    if (row.current_revision !== input.expectedRevision) throw new DraftStoreError("這封草稿剛剛被改過了，請重新整理後再試。");
+    const busy = await trx.selectFrom("mail_send_attempt").select("status")
+      .where("draft_id", "=", input.draftId).where("status", "in", ["sending", "unknown", "sent"]).executeTakeFirst();
+    if (busy) throw new DraftStoreError(busy.status === "sent" ? "這封信已經寄出，不能重寫。" : "這封信正在寄送中或結果不明，不能重寫。");
+    const next = row.current_revision + 1;
+    const { content, digest } = serialize(input.make(next));
+    await trx
+      .updateTable("mail_draft")
+      .set({ current_revision: next, approved_revision: null, approved_digest: null, updated_at: sql`now()` })
+      .where("id", "=", input.draftId)
+      .execute();
+    await trx
+      .insertInto("mail_draft_revision")
+      .values({ draft_id: input.draftId, club_id: input.clubId, revision: next, content, digest, created_by: input.actor })
+      .execute();
+    if (row.approved_revision !== null && row.approved_digest !== null) {
+      await trx
+        .insertInto("mail_review_event")
+        .values({ draft_id: input.draftId, revision: row.approved_revision, digest: row.approved_digest, action: "invalidate", actor: null, note: "draft_regenerated" })
         .execute();
     }
     await sql`set constraints all immediate`.execute(trx);

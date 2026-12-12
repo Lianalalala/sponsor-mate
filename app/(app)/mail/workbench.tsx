@@ -225,21 +225,42 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
                 <button type="button" onClick={() => { setSubject(draft.subject); setBody(draft.body); }} className="px-3 text-sm text-ink-muted">還原</button>
               </>
             ) : draft.sendStatus === "sent" ? (
-              <p className="text-sm text-[#1E6B3A]">這封信已寄出。</p>
+              <>
+                <p className="text-sm text-[#1E6B3A]">這封信已寄出。</p>
+                <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/api/mail-send/writeback", { draftId: draft.id }); setNotice("已寫進往來紀錄（③④）。"); })}
+                  title="寄出後會自動寫進③④；沒寫進去時按這裡重試（不會重寄信）" className="rounded-lg border border-line-strong px-3 py-2 text-sm hover:bg-cream disabled:opacity-60">
+                  {busy ? "寫入中…" : "補寫往來紀錄"}
+                </button>
+              </>
             ) : draft.sendStatus === "unknown" || draft.sendStatus === "sending" ? (
               <p className="text-sm text-[#8A5A00]">上次寄送結果不明。請到社團 Gmail 的寄件備份確認有沒有寄出，不要重寄。</p>
             ) : draft.approved ? (
+              <>
               <button type="button" disabled={busy || draft.to.length === 0} onClick={() => void send()} className="rounded-lg bg-rose-strong px-4 py-2 text-sm font-medium text-white hover:bg-rose-hover disabled:opacity-60">
                 {busy ? "寄送中…" : "寄出這一封"}
               </button>
+              <RegenerateButton busy={busy} run={() => run(() => post("/api/mail-drafts/regenerate", { draftId: draft.id, revision: draft.revision }))} />
+              </>
             ) : (
               <button type="button" disabled={busy || draft.to.length === 0} onClick={() => void run(() => post("/api/mail-drafts/approve", { draftId: draft.id, revision: draft.revision }))} className="rounded-lg bg-rose-strong px-4 py-2 text-sm font-medium text-white hover:bg-rose-hover disabled:opacity-60">
                 {busy ? "核准中…" : "核准這一封"}
               </button>
             )}
+            {!dirty && !draft.approved && draft.sendStatus !== "sent" && draft.sendStatus !== "unknown" && draft.sendStatus !== "sending" && (
+              <RegenerateButton busy={busy} run={() => run(() => post("/api/mail-drafts/regenerate", { draftId: draft.id, revision: draft.revision }))} />
+            )}
           </div>
         </div>
       )}
     </li>
+  );
+}
+
+function RegenerateButton({ busy, run }: { busy: boolean; run: () => void }) {
+  return (
+    <button type="button" disabled={busy} onClick={run} title="廠商或活動資料改過時，用試算表最新資料重寫（要重新核准）"
+      className="rounded-lg border border-line-strong px-3 py-2 text-sm hover:bg-cream disabled:opacity-60">
+      用最新資料重寫
+    </button>
   );
 }
