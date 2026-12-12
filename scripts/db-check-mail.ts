@@ -95,8 +95,9 @@ async function insertAttempt(t: Trx, d: Draft, values: Partial<Insertable<Databa
   return row.id;
 }
 
+// 009 起每次修改都要把 version +1（trigger 強制）；values 自己帶 version 時以 values 為準
 const updateAttempt = (t: Trx, id: string, values: Updateable<Database["mail_send_attempt"]>) =>
-  t.updateTable("mail_send_attempt").set(values).where("id", "=", id).execute();
+  t.updateTable("mail_send_attempt").set({ version: sql`version + 1`, ...values }).where("id", "=", id).execute();
 
 const sentValues = () => ({ status: "sent" as const, gmail_message_id: `gmail-${randomUUID()}`, finished_at: new Date() });
 const failedValues = () => ({ status: "failed" as const, error_code: "gmail_rejected", finished_at: new Date() });

@@ -142,6 +142,49 @@ export interface Database {
     resolution: MailSendResolution | null;
     resolved_by: string | null;
     resolved_at: Date | null;
+    /** 009：同社團唯一；前端每按一次寄出產生一個 */
+    request_id: Generated<string>;
+    /**
+     * 009：算每日額度用的台灣日期（登記當天）。pg 會把 date 轉成本機時區的 Date，
+     * 所以讀取時一律用 sql`quota_date::text` 拿 YYYY-MM-DD 字串
+     */
+    quota_date: ColumnType<string, string | undefined, never>;
+    /** 009：每次修改 +1（trigger 強制），條件式更新用 */
+    version: Generated<number>;
+    execution_id: string | null;
+    execution_version: number | null;
+    dispatch_taken_at: Date | null;
+    http_started_at: Date | null;
+    /** 010：交易 A 綁定的①②資料版本（之前登記的列是 null） */
+    vendor_revision: string | null;
+    reference_revision: string | null;
+    updated_at: CreatedAt;
+  };
+  /** 010：④回寫工作（Outbox），寄出成功時與 sent 同一個交易新增 */
+  mail_writeback_job: {
+    id: Generated<string>;
+    club_id: string;
+    attempt_id: string;
+    mail_id: string;
+    spreadsheet_id: string | null;
+    status: Generated<"pending" | "complete" | "needs_review">;
+    version: Generated<number>;
+    claim_id: string | null;
+    lease_until: Date | null;
+    append_started_at: Date | null;
+    row_sha256: string | null;
+    last_code: string | null;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+  };
+  /** 010：人工確認之後才收到的 Gmail 成功（只新增） */
+  mail_send_conflict: {
+    id: Generated<string>;
+    attempt_id: string;
+    execution_id: string;
+    gmail_message_id: string;
+    code: string;
+    created_at: CreatedAt;
   };
   import_batch: {
     id: Generated<string>;

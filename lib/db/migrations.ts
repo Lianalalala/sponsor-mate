@@ -691,4 +691,227 @@ $$`.execute(db);
       await sql`drop function mail_reject_update()`.execute(db);
     },
   },
+  // 寄送作業補欄位（D-033 12/12 補充、蘇的 attempt 契約）：同一次按寄出的冪等鍵、額度日期、
+  // 版本（每次改狀態 +1，用來做條件式更新）、單次領取（execution）與「已開始呼叫 Gmail」記號。
+  // 008 已套用到 dev，不能改，所以另開一個。
+  "2026-12-12-009-mail-send-dispatch": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .alterTable("mail_send_attempt")
+        // 前端每按一次寄出產生一個；同社團重複送出同一個 requestId 只會登記一次
+        .addColumn("request_id", "text", (col) => col.notNull().defaultTo(sql`gen_random_uuid()::text`))
+        // 算每日 30 封用的台灣日期（登記當天）；之後不能改
+        .addColumn("quota_date", "date", (col) => col.notNull().defaultTo(sql`(now() at time zone 'Asia/Taipei')::date`))
+        .addColumn("version", "integer", (col) => col.notNull().defaultTo(1))
+        // 單次領取：Gmail Adapter 領走這一列時填上，之後不能再領
+        .addColumn("execution_id", "uuid")
+        .addColumn("execution_version", "integer")
+        .addColumn("dispatch_taken_at", "timestamptz")
+        // 真的要呼叫 Gmail 前填上；填了之後結果不明只能人工確認，不能當成「確定沒寄」
+        .addColumn("http_started_at", "timestamptz")
+        .execute();
+      const attempt = () => db.schema.alterTable("mail_send_attempt");
+      await attempt().addUniqueConstraint("mail_send_attempt_request_key", ["club_id", "request_id"]).execute();
+      await attempt().addCheckConstraint("mail_send_attempt_request_id_present", sql`btrim(request_id) <> '' and length(request_id) <= 100`).execute();
+      await attempt().addCheckConstraint("mail_send_attempt_version_positive", sql`version >= 1`).execute();
+      await attempt()
+        .addCheckConstraint(
+          "mail_send_attempt_execution_complete",
+          sql`(execution_id is null) = (execution_version is null) and (execution_id is null) = (dispatch_taken_at is null)`,
+        )
+        .execute();
+      await attempt().addCheckConstraint("mail_send_attempt_http_after_take", sql`http_started_at is null or execution_id is not null`).execute();
+      await sql`
+create or replace function mail_send_attempt_guard_update() returns trigger language plpgsql as $$
+begin
+  if (new.id, new.club_id, new.draft_id, new.revision, new.digest, new.message_id_header, new.requested_by, new.started_at, new.request_id, new.quota_date)
+     is distinct from
+     (old.id, old.club_id, old.draft_id, old.revision, old.digest, old.message_id_header, old.requested_by, old.started_at, old.request_id, old.quota_date) then
+    raise exception 'send attempt identity cannot change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_identity_fixed';
+  end if;
+  -- 每次修改版本都要剛好 +1，條件式更新（WHERE version = n）才可靠
+  if new.version <> old.version + 1 then
+    raise exception 'send attempt version must increase by one'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_version_step';
+  end if;
+  -- 只能領取一次；領了就不能換人或清掉
+  if old.execution_id is not null and (new.execution_id, new.execution_version, new.dispatch_taken_at)
+     is distinct from (old.execution_id, old.execution_version, old.dispatch_taken_at) then
+    raise exception 'send attempt dispatch already taken'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_take_once';
+  end if;
+  if old.http_started_at is not null and new.http_started_at is distinct from old.http_started_at then
+    raise exception 'send attempt http start cannot change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_http_once';
+  end if;
+  if new.status <> old.status and not (
+    (old.status = 'sending' and new.status in ('sent', 'failed', 'unknown')) or
+    (old.status = 'unknown' and new.status in ('sent', 'failed'))
+  ) then
+    raise exception 'invalid send status change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_status_change';
+  end if;
+  return new;
+end
+$$`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await sql`
+create or replace function mail_send_attempt_guard_update() returns trigger language plpgsql as $$
+begin
+  if (new.id, new.club_id, new.draft_id, new.revision, new.digest, new.message_id_header, new.requested_by, new.started_at)
+     is distinct from
+     (old.id, old.club_id, old.draft_id, old.revision, old.digest, old.message_id_header, old.requested_by, old.started_at) then
+    raise exception 'send attempt identity cannot change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_identity_fixed';
+  end if;
+  if new.status <> old.status and not (
+    (old.status = 'sending' and new.status in ('sent', 'failed', 'unknown')) or
+    (old.status = 'unknown' and new.status in ('sent', 'failed'))
+  ) then
+    raise exception 'invalid send status change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_status_change';
+  end if;
+  return new;
+end
+$$`.execute(db);
+      await db.schema.alterTable("mail_send_attempt").dropConstraint("mail_send_attempt_request_key").execute();
+      for (const column of ["request_id", "quota_date", "version", "execution_id", "execution_version", "dispatch_taken_at", "http_started_at"]) {
+        await db.schema.alterTable("mail_send_attempt").dropColumn(column).execute();
+      }
+    },
+  },
+  // 寄送第二段（12/12）：交易 B 要用的 Outbox（④回寫工作）與人工確認後的衝突事件，
+  // 以及修正 009：beginGmailHttp 只記下「已開始呼叫 Gmail」，蘇的契約規定這一步不能改 version。
+  "2026-12-12-010-mail-send-outbox": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .alterTable("mail_send_attempt")
+        // 交易 A 綁定的①②資料版本與更新時間（蘇的 SendAttemptBinding、④回寫要用）
+        .addColumn("vendor_revision", "text")
+        .addColumn("reference_revision", "text")
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .execute();
+      await sql`
+create or replace function mail_send_attempt_guard_update() returns trigger language plpgsql as $$
+begin
+  if (new.id, new.club_id, new.draft_id, new.revision, new.digest, new.message_id_header, new.requested_by, new.started_at, new.request_id, new.quota_date, new.vendor_revision, new.reference_revision)
+     is distinct from
+     (old.id, old.club_id, old.draft_id, old.revision, old.digest, old.message_id_header, old.requested_by, old.started_at, old.request_id, old.quota_date, old.vendor_revision, old.reference_revision) then
+    raise exception 'send attempt identity cannot change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_identity_fixed';
+  end if;
+  -- 每次修改版本 +1；唯一例外是寄送中「第一次記下開始呼叫 Gmail」，這一步版本不變
+  if new.version <> old.version + 1 and not (
+    new.version = old.version and old.status = 'sending' and new.status = 'sending' and
+    old.http_started_at is null and new.http_started_at is not null
+  ) then
+    raise exception 'send attempt version must increase by one'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_version_step';
+  end if;
+  if old.execution_id is not null and (new.execution_id, new.execution_version, new.dispatch_taken_at)
+     is distinct from (old.execution_id, old.execution_version, old.dispatch_taken_at) then
+    raise exception 'send attempt dispatch already taken'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_take_once';
+  end if;
+  if old.http_started_at is not null and new.http_started_at is distinct from old.http_started_at then
+    raise exception 'send attempt http start cannot change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_http_once';
+  end if;
+  if new.status <> old.status and not (
+    (old.status = 'sending' and new.status in ('sent', 'failed', 'unknown')) or
+    (old.status = 'unknown' and new.status in ('sent', 'failed'))
+  ) then
+    raise exception 'invalid send status change'
+      using errcode = 'check_violation', constraint = 'mail_send_attempt_status_change';
+  end if;
+  return new;
+end
+$$`.execute(db);
+
+      // ④回寫工作（Outbox）：寄出成功時與 sent 同一個交易新增，一封寄出的信一列
+      await db.schema
+        .createTable("mail_writeback_job")
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("club_id", "uuid", (col) => col.notNull().references("club.id").onDelete("cascade"))
+        .addColumn("attempt_id", "uuid", (col) => col.notNull().unique().references("mail_send_attempt.id").onDelete("cascade"))
+        // ④「信件 ID」，固定不變
+        .addColumn("mail_id", "text", (col) => col.notNull())
+        // 寄出當下社團的試算表；之後社團換試算表，這筆工作也不會跑去寫新的那份
+        .addColumn("spreadsheet_id", "text")
+        .addColumn("status", "text", (col) => col.notNull().defaultTo("pending"))
+        .addColumn("version", "integer", (col) => col.notNull().defaultTo(1))
+        // 目前誰在處理（lease）；過期後別人可以接手，但開始寫過的只能核對
+        .addColumn("claim_id", "uuid")
+        .addColumn("lease_until", "timestamptz")
+        // 開始寫④的時間與那一列的 SHA-256；填了之後不能再寫一次
+        .addColumn("append_started_at", "timestamptz")
+        .addColumn("row_sha256", "text")
+        .addColumn("last_code", "text")
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addColumn("updated_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addUniqueConstraint("mail_writeback_job_mail_key", ["club_id", "mail_id"])
+        .addCheckConstraint("mail_writeback_job_status_valid", sql`status in ('pending', 'complete', 'needs_review')`)
+        .addCheckConstraint("mail_writeback_job_mail_id_present", sql`btrim(mail_id) <> ''`)
+        .addCheckConstraint("mail_writeback_job_append_has_sha", sql`(append_started_at is null) = (row_sha256 is null)`)
+        .addCheckConstraint("mail_writeback_job_row_sha_format", sql`row_sha256 ~ '^[0-9a-f]{64}$'`)
+        .addCheckConstraint("mail_writeback_job_claim_complete", sql`(claim_id is null) = (lease_until is null)`)
+        .addCheckConstraint("mail_writeback_job_last_code_format", sql`last_code ~ '^[a-z0-9_]{1,64}$'`)
+        .execute();
+      await sql`create index mail_writeback_job_open_idx on mail_writeback_job (club_id, created_at) where status <> 'complete'`.execute(db);
+      await sql`
+create function mail_writeback_job_guard_update() returns trigger language plpgsql as $$
+begin
+  if (new.id, new.club_id, new.attempt_id, new.mail_id, new.spreadsheet_id, new.created_at)
+     is distinct from (old.id, old.club_id, old.attempt_id, old.mail_id, old.spreadsheet_id, old.created_at) then
+    raise exception 'writeback job identity cannot change'
+      using errcode = 'check_violation', constraint = 'mail_writeback_job_identity_fixed';
+  end if;
+  if new.version <> old.version + 1 then
+    raise exception 'writeback job version must increase by one'
+      using errcode = 'check_violation', constraint = 'mail_writeback_job_version_step';
+  end if;
+  -- 開始寫過④就不能清掉或換一列（只能核對，不能再寫一次）
+  if old.append_started_at is not null and (new.append_started_at, new.row_sha256) is distinct from (old.append_started_at, old.row_sha256) then
+    raise exception 'writeback append already started'
+      using errcode = 'check_violation', constraint = 'mail_writeback_job_append_once';
+  end if;
+  if old.status = 'complete' and new.status <> 'complete' then
+    raise exception 'writeback job already complete'
+      using errcode = 'check_violation', constraint = 'mail_writeback_job_status_change';
+  end if;
+  return new;
+end
+$$`.execute(db);
+      await sql`create trigger mail_writeback_job_guard before update on mail_writeback_job for each row execute function mail_writeback_job_guard_update()`.execute(db);
+
+      // 人工確認之後才收到的 Gmail 成功：不覆寫人工結論，只新增一筆事件（D-033 12/12 補充①）
+      await db.schema
+        .createTable("mail_send_conflict")
+        .addColumn("id", "uuid", (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+        .addColumn("attempt_id", "uuid", (col) => col.notNull().references("mail_send_attempt.id").onDelete("cascade"))
+        .addColumn("execution_id", "uuid", (col) => col.notNull())
+        .addColumn("gmail_message_id", "text", (col) => col.notNull())
+        .addColumn("code", "text", (col) => col.notNull())
+        .addColumn("created_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addCheckConstraint("mail_send_conflict_code_format", sql`code ~ '^[a-z0-9_]{1,64}$'`)
+        .execute();
+      for (const table of ["mail_writeback_job", "mail_send_conflict"]) {
+        await sql`create trigger ${sql.ref(`${table}_no_delete`)} before delete on ${sql.table(table)} for each row execute function mail_reject_direct_delete()`.execute(db);
+      }
+      await sql`create trigger mail_send_conflict_no_update before update on mail_send_conflict for each row execute function mail_reject_update()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.dropTable("mail_send_conflict").execute();
+      await db.schema.dropTable("mail_writeback_job").execute();
+      await sql`drop function mail_writeback_job_guard_update()`.execute(db);
+      for (const column of ["vendor_revision", "reference_revision", "updated_at"]) {
+        await db.schema.alterTable("mail_send_attempt").dropColumn(column).execute();
+      }
+      // trigger 函式回到 009 的版本，由重新執行 009 的 up 處理；down 只在 dev 用
+    },
+  },
 };

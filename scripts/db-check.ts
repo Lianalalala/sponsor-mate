@@ -14,6 +14,7 @@ import { createDb, isDatabaseConfigured, type Database } from "../lib/db/index.t
 import { CheckFailed, checkConcurrency, PROVISIONING_CASES, type Case } from "./db-check-provisioning.ts";
 import { IMPORT_CASES } from "./db-check-import.ts";
 import { MAIL_CASES } from "./db-check-mail.ts";
+import { MAIL_SEND_CASES } from "./db-check-mail-send.ts";
 
 if (!isDatabaseConfigured()) {
   console.error("找不到 DATABASE_URL。請確認 .env.local 有設定，並用 npm run db:check 執行。");
@@ -186,6 +187,7 @@ const CASES: Case[] = [
   ...PROVISIONING_CASES,
   ...IMPORT_CASES,
   ...MAIL_CASES,
+  ...MAIL_SEND_CASES,
 ];
 
 /** 執行一次應該違反唯一性的操作，確認 reasonForUniqueViolation 認得出是哪一條規則 */

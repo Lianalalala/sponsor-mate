@@ -35,7 +35,8 @@ export function buildReviewDraft(source: DraftSource): ReviewDraft {
     bcc: [],
     subject: source.subject,
     body: source.body,
-    contactId: null,
+    // ①一家廠商一個窗口（Email 欄），所以窗口 ID 就用廠商ID；寄前檢核（checkPreSend）會核對它
+    contactId: source.vendor.email ? source.vendor.id : null,
     vendor: { id: source.vendor.id, name: source.vendor.name },
     event: { id: source.event.id, name: source.event.name, date: source.event.date, fields: {} },
     attachments: source.proposal ? [{ fileRef: source.proposal.fileId, version: source.proposal.version }] : [],
