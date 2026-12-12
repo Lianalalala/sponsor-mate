@@ -29,7 +29,7 @@ describe("migration 名稱", () => {
 describe("建表（up）", () => {
   it("依序建立社團三張表，再建立建表作業紀錄", async () => {
     const tables = (await sqlOf("up")).flatMap((s) => s.match(/^create table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch", "user_profile", "mail_draft", "mail_draft_revision", "mail_review_event", "mail_send_attempt"]);
+    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch", "user_profile", "mail_draft", "mail_draft_revision", "mail_review_event", "mail_send_attempt", "mail_writeback_job", "mail_send_conflict"]);
   });
 
   it("club：id、名稱、建立時間", async () => {
