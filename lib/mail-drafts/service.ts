@@ -1,6 +1,8 @@
 // 生成、修改、核准客製邀約信（12/11）。只能在伺服器端 import。
 // 廠商、活動一律從社團試算表重新讀；收件人、附件由程式帶入，AI 只寫主旨與內文。
 
+import { createHash } from "node:crypto";
+
 import { withClubToken } from "../club-connect/fresh-token.ts";
 import { connectedClubSummary } from "../club-connect/complete.ts";
 import { getDb } from "../db/index.ts";
@@ -63,6 +65,16 @@ export async function generateDraft(
     pdf = await pdfCache.get(key)!;
   }
 
+  // 企劃書要當附件寄出：寄信時要比對檔名、大小、SHA-256，讀不到就不建草稿（不然會建出寄不出去的信）
+  if (fileId && !pdf) throw new EventError("讀不到這個活動的企劃書，請確認社團雲端上的檔案還在，再試一次。");
+  const proposalVersion = event.proposalVersion || "v1";
+  const metadata = pdf ? {
+    fileName: `${event.name}_企劃書_${proposalVersion}.pdf`.replace(/[\u0000-\u001f\u007f/\\]/gu, "_"),
+    contentType: "application/pdf",
+    byteLength: pdf.byteLength,
+    sha256: createHash("sha256").update(pdf).digest("hex"),
+  } : undefined;
+
   const written = await writeInvitation(model, {
     club: { name: club.name, email: club.googleEmail },
     sender: { name: profile?.displayName ?? lead.email, title: profile?.title ?? null },
@@ -85,7 +97,7 @@ export async function generateDraft(
         revision: 1,
         vendor: { id: vendor.id, name: vendor.name, email: vendor.email },
         event: { id: event.id, name: event.name, date: event.date },
-        proposal: fileId ? { fileId, version: event.proposalVersion || "v1" } : null,
+        proposal: fileId ? { fileId, version: proposalVersion, metadata } : null,
         subject: checked.subject,
         body: checked.body,
       }),

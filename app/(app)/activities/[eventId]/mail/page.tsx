@@ -6,6 +6,7 @@ import { getDb } from "@/lib/db";
 import { EventError, listEvents } from "@/lib/events/service";
 import { loadVendors } from "@/lib/mail-drafts/service";
 import { listDrafts } from "@/lib/mail-drafts/store";
+import { sendStatusByDraft } from "@/lib/mail-send-store/status";
 
 import { requireRole } from "../../../require-role";
 import MailWorkbench from "./workbench";
@@ -25,6 +26,7 @@ async function Mail({ eventId }: { eventId: string }) {
     return <p role="alert" className="px-8 py-6">{message}</p>;
   }
   const [events, vendors, drafts] = loaded;
+  const sendStatus = await sendStatusByDraft(getDb(), user.clubId, drafts.map((d) => d.id)).catch(() => new Map());
   const event = events.find((e) => e.id === eventId && e.status !== "歷史");
   if (!event) return <p className="px-8 py-6">找不到這個活動。<Link href="/activities" className="underline">回活動列表</Link></p>;
   return (
@@ -48,6 +50,7 @@ async function Mail({ eventId }: { eventId: string }) {
           subject: d.draft.subject,
           body: d.draft.body,
           attachments: d.draft.attachments.map((a) => a.version ?? ""),
+          sendStatus: sendStatus.get(d.id) ?? null,
         }))}
       />
     </div>

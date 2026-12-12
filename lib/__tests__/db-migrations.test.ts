@@ -121,7 +121,7 @@ describe("建表（up）", () => {
 describe("還原（down）", () => {
   it("反過來刪：先刪建表作業紀錄，最後刪 club", async () => {
     const dropped = (await sqlOf("down")).flatMap((s) => s.match(/^drop table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(dropped, ["mail_send_attempt", "mail_review_event", "mail_draft_revision", "mail_draft", "user_profile", "import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
+    assert.deepEqual(dropped, ["mail_send_conflict", "mail_writeback_job", "mail_send_attempt", "mail_review_event", "mail_draft_revision", "mail_draft", "user_profile", "import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
   });
 });
 

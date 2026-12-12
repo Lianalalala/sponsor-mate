@@ -1,7 +1,7 @@
 // 客製邀約信草稿（12/11）：組成 ReviewDraft（蘇的寄信流程與寄前檢核用同一份格式）、檢查人工修改。
 // 純函式，不連資料庫、不呼叫 AI。
 
-import type { ReviewDraft } from "../mail-review/types.ts";
+import type { AttachmentMetadata, ReviewDraft } from "../mail-review/types.ts";
 import { serializeDraftVersion, verifyDraftVersion } from "../mail-storage/version-envelope.ts";
 
 export const SUBJECT_MAX = 150;
@@ -13,8 +13,12 @@ export interface DraftSource {
   revision: number;
   vendor: { id: string; name: string; email: string | null };
   event: { id: string; name: string; date: string };
-  /** 企劃書：Drive 檔案 ID 與版本（v1、v2…），當附件寄出 */
-  proposal: { fileId: string; version: string } | null;
+  /**
+   * 企劃書：Drive 檔案 ID 與版本（v1、v2…），當附件寄出。
+   * metadata（檔名、類型、大小、SHA-256）是蘇的 MIME 組裝要求的附件資訊，寄信時會重新下載比對；
+   * 沒有 metadata 的附件寄不出去
+   */
+  proposal: { fileId: string; version: string; metadata?: AttachmentMetadata } | null;
   subject: string;
   body: string;
 }
@@ -39,7 +43,9 @@ export function buildReviewDraft(source: DraftSource): ReviewDraft {
     contactId: source.vendor.email ? source.vendor.id : null,
     vendor: { id: source.vendor.id, name: source.vendor.name },
     event: { id: source.event.id, name: source.event.name, date: source.event.date, fields: {} },
-    attachments: source.proposal ? [{ fileRef: source.proposal.fileId, version: source.proposal.version }] : [],
+    attachments: source.proposal
+      ? [{ fileRef: source.proposal.fileId, version: source.proposal.version, ...(source.proposal.metadata ? { metadata: source.proposal.metadata } : {}) }]
+      : [],
     links: [],
   };
 }

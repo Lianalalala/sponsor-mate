@@ -20,6 +20,8 @@ interface Draft {
   subject: string;
   body: string;
   attachments: string[];
+  /** 最新一次寄送作業的狀態；沒寄過是 null */
+  sendStatus: "sending" | "sent" | "failed" | "unknown" | null;
 }
 
 async function post(url: string, body: object) {
@@ -169,7 +171,20 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
     }
   }
 
-  const status = draft.approved
+  const [notice, setNotice] = useState("");
+  async function send() {
+    if (!window.confirm(`確定要寄出給 ${draft.to.join("、")}？寄出後無法收回。`)) return;
+    await run(async () => {
+      const result = await post("/api/mail-send", { draftId: draft.id, revision: draft.revision, requestId: crypto.randomUUID() });
+      setNotice(result.status === "sent" ? "已寄出。" : "已呼叫 Gmail，但結果不明。請到社團 Gmail 的寄件備份確認，不要重寄。");
+    });
+  }
+
+  const status = draft.sendStatus === "sent"
+    ? <span className="rounded bg-[#E7F5EC] px-2 py-0.5 text-xs text-[#1E6B3A]">已寄出</span>
+    : draft.sendStatus === "unknown" || draft.sendStatus === "sending"
+      ? <span className="rounded bg-[#FFF3D6] px-2 py-0.5 text-xs text-[#8A5A00]">寄送結果待確認</span>
+      : draft.approved
     ? <span className="rounded bg-[#E7F5EC] px-2 py-0.5 text-xs text-[#1E6B3A]">已核准</span>
     : draft.invalidated
       ? <span className="rounded bg-[#FFF3D6] px-2 py-0.5 text-xs text-[#8A5A00]">修改後要重新核准</span>
@@ -192,6 +207,7 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
             收件人：{draft.to.join("、") || "（沒有 Email）"}・附件：{draft.attachments.length ? `企劃書 ${draft.attachments.join("、")}` : "無"}・第 {draft.revision} 版
           </p>
           {error && <p role="alert" className="rounded-lg bg-[#FBECEA] px-3 py-2 text-sm">{error}</p>}
+          {notice && <p role="status" className="rounded-lg bg-[#E7F5EC] px-3 py-2 text-sm">{notice}</p>}
           <label className="block text-sm">
             主旨
             <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={150} className="mt-1 block w-full rounded-lg border border-line-strong bg-field px-3 py-2" />
@@ -208,8 +224,14 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
                 </button>
                 <button type="button" onClick={() => { setSubject(draft.subject); setBody(draft.body); }} className="px-3 text-sm text-ink-muted">還原</button>
               </>
+            ) : draft.sendStatus === "sent" ? (
+              <p className="text-sm text-[#1E6B3A]">這封信已寄出。</p>
+            ) : draft.sendStatus === "unknown" || draft.sendStatus === "sending" ? (
+              <p className="text-sm text-[#8A5A00]">上次寄送結果不明。請到社團 Gmail 的寄件備份確認有沒有寄出，不要重寄。</p>
             ) : draft.approved ? (
-              <p className="text-sm text-[#1E6B3A]">這一版已核准，寄出功能下一步接上。</p>
+              <button type="button" disabled={busy || draft.to.length === 0} onClick={() => void send()} className="rounded-lg bg-rose-strong px-4 py-2 text-sm font-medium text-white hover:bg-rose-hover disabled:opacity-60">
+                {busy ? "寄送中…" : "寄出這一封"}
+              </button>
             ) : (
               <button type="button" disabled={busy || draft.to.length === 0} onClick={() => void run(() => post("/api/mail-drafts/approve", { draftId: draft.id, revision: draft.revision }))} className="rounded-lg bg-rose-strong px-4 py-2 text-sm font-medium text-white hover:bg-rose-hover disabled:opacity-60">
                 {busy ? "核准中…" : "核准這一封"}
