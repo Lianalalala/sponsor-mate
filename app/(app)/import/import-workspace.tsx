@@ -5,7 +5,8 @@
 // 這裡只負責顯示與操作。①②③的既有資料由伺服器讀社團試算表後傳進來；
 // 按「照計畫寫入」後由 /api/import/commit 用試算表最新內容重算一次再寫，不相信這裡算的結果。
 
-import { createContext, useContext, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { hasImportCounts, importProblem } from "@/lib/import/client-result";
 
 import { CONTACT_METHODS, type ContactMethod } from "@/lib/washing/contact";
 import { MERGE_DECISIONS, type DuplicateAnalysis, type MergeDecision } from "@/lib/washing/duplicates";
@@ -68,7 +69,7 @@ type WriteState =
   | { kind: "idle" }
   | { kind: "writing" }
   | { kind: "done"; counts: WriteCounts }
-  | { kind: "error"; message: string; rows: number[] };
+  | { kind: "error" | "needs_review"; message: string; rows: number[] };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -222,8 +223,11 @@ function ReviewStep({
   const [choices, setChoices] = useState<ImportChoices>(EMPTY_CHOICES);
   const [batch] = useState(newBatch);
   const [write, setWrite] = useState<WriteState>({ kind: "idle" });
+  const writeGate = useRef<"idle" | "writing" | "blocked" | "done">("idle");
 
   async function submitWrite() {
+    if (writeGate.current !== "idle") return;
+    writeGate.current = "writing";
     setWrite({ kind: "writing" });
     try {
       const response = await fetch("/api/import/commit", {
@@ -232,19 +236,18 @@ function ReviewStep({
         body: JSON.stringify({ batchId: batch.batchId, sourceName: fileName, rows, choices }),
       });
       const data: unknown = await response.json().catch(() => null);
-      if (response.ok && isRecord(data) && data.ok === true && isRecord(data.counts)) {
+      if (response.ok && isRecord(data) && data.ok === true && hasImportCounts(data.counts,
+        ["events", "vendorsCreated", "vendorsUpdated", "records", "staging"])) {
+        writeGate.current = "done";
         setWrite({ kind: "done", counts: data.counts as unknown as WriteCounts });
         return;
       }
-      const message = isRecord(data) && typeof data.message === "string" ? data.message : "寫入失敗，請稍後再試。";
-      const changedRows = isRecord(data) && Array.isArray(data.rows) ? data.rows.filter(Number.isInteger) : [];
-      setWrite({ kind: "error", message, rows: changedRows as number[] });
+      const problem = importProblem(data, response.status, true);
+      writeGate.current = problem.kind === "needs_review" ? "blocked" : "idle";
+      setWrite(problem);
     } catch {
-      setWrite({
-        kind: "error",
-        message: "連線中斷，不確定有沒有寫進去。請先不要重按，重新整理頁面；如果看到這批已寫入就不用再做，否則請聯絡專案開發者。",
-        rows: [],
-      });
+      writeGate.current = "blocked";
+      setWrite(importProblem(null, 0, true));
     }
   }
 
@@ -1196,10 +1199,10 @@ function PlanPreview({
           <button
             type="button"
             className={buttonPrimary}
-            disabled={tooMany || write.kind === "writing" || write.kind === "done"}
+            disabled={tooMany || write.kind === "writing" || write.kind === "done" || write.kind === "needs_review"}
             onClick={onWrite}
           >
-            {write.kind === "writing" ? "寫入中…" : "照計畫寫入①②③⑤"}
+            {write.kind === "needs_review" ? "待核對，請勿重送" : write.kind === "writing" ? "寫入中…" : "照計畫寫入①②③⑤"}
           </button>
           {tooMany && (
             <p className="font-medium text-[#B3261E]">一次最多匯入 {MAX_IMPORT_ROWS} 列，請把檔案分成幾份再匯入。</p>
@@ -1212,7 +1215,7 @@ function PlanPreview({
             更新 {write.counts.vendorsUpdated} 家、③新增 {write.counts.records} 筆往來紀錄、⑤留底 {write.counts.staging} 筆。
           </p>
         )}
-        {write.kind === "error" && (
+        {(write.kind === "error" || write.kind === "needs_review") && (
           <p role="alert" className="border-l-4 border-[#B3261E] bg-[#FDF3F2] px-4 py-3">
             {write.message}
             {write.rows.length > 0 && `（第 ${write.rows.join("、")} 列）`}
