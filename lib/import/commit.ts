@@ -4,8 +4,9 @@
 //   2. 讀社團試算表①②③的最新內容，用同一套規則（reviewImport）重算寫入計畫，不相信瀏覽器算的結果
 //   3. 公關長確認的列，重算後如果被擋住（例如有人剛加了同名廠商）→ 整批不寫，請重新確認（12/4 定案）
 //   4. 在 Neon 登記這一批（同一批只寫一次、同一社團同時只寫一批）
-//   5. 依序寫 ②活動 → ①新增廠商 → ①更新廠商 → ③往來紀錄 → ⑤留底，每寫好一步就記下來
-//   6. 寫到一半或結果不明 → 標成等核對，不自動重寫（「繼續寫入」之後再做）
+//   5. 保留後重查身分、Sheet binding 與①②③；資料／列號／計畫改變就零寫入、保留等核對
+//   6. 依序寫 ②活動 → ①新增廠商 → ①更新廠商 → ③往來紀錄 → ⑤留底，每寫好一步就記下來
+//   7. 寫到一半或結果不明 → 標成等核對，不自動重寫（「繼續寫入」之後再做）
 //
 // 回應只含固定代碼、訊息和列號，不含 token、試算表 ID 或儲存格內容；紀錄只記代碼。
 
@@ -140,7 +141,8 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
       ? fail(409, "no_spreadsheet", "還沒有社團資料庫，請先回首頁建立。")
       : fail(503, "not_configured", "匯入功能還沒設定好，請聯絡專案開發者。");
   }
-  const { client, spreadsheetId } = sheet;
+  const { spreadsheetId } = sheet;
+  let client = sheet.client;
 
   // 2. 用試算表的最新內容重算
   let existing;
@@ -168,7 +170,7 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   const changed = [...review.rows.values()]
     .filter((row) => row.action === "confirm" && !row.writable)
     .map((row) => row.rowNumber);
-  const updates = vendorUpdateRanges(review, existing.vendorRows);
+  let updates = vendorUpdateRanges(review, existing.vendorRows);
   if (changed.length > 0 || updates === null) {
     return fail(409, "changed",
       "社團資料庫在你確認之後有變動，有些確認的列現在需要重新處理。這批還沒有寫入，請重新整理頁面、重新確認後再寫入。",
@@ -193,7 +195,46 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   }
   const batchRowId = reservation.id;
 
-  // 5. 依序寫入；每一步寫好才記下來
+  async function stopBeforeWrite(reason: string): Promise<Response> {
+    // 沒有安全取消契約：不能釋放保留。即使待核對保存失敗，in_progress 仍阻擋後續匯入。
+    try { await store.markNeedsReview(batchRowId, reason); }
+    catch { console.error("import commit: 寫入前核對狀態未保存"); }
+    return fail(409, "needs_review", "批次保留後的資料或權限無法確認，這批尚未寫入。請勿重送，請聯絡專案開發者核對保留批次。");
+  }
+
+  // 保留前的讀取可能早於另一批已完成的寫入；不能沿用舊 ID、列號或計畫。
+  // 這不是 Neon／Sheets 分散式交易，重驗後的外部人工修改仍須另外管制。
+  try {
+    const current = await deps.getUser(request.headers);
+    if (!current || current.id !== user.id || current.email !== user.email ||
+      current.role !== "pr_lead" || current.clubId !== clubUser.clubId) {
+      return stopBeforeWrite("prewrite_access_changed");
+    }
+    const freshSheet = await deps.openSheet({ ...current, clubId: clubUser.clubId });
+    if (freshSheet.status !== "ok" || freshSheet.spreadsheetId !== spreadsheetId) {
+      return stopBeforeWrite("prewrite_binding_changed");
+    }
+    const fresh = await readExistingSheets(freshSheet.client);
+    const freshReview = reviewImport(input.rows, input.choices, {
+      vendors: fresh.vendors, events: fresh.events, records: fresh.records,
+      batch: { batchId: input.batchId, sourceName: input.sourceName, createdAt, createdBy: user.email },
+    });
+    const freshUpdates = vendorUpdateRanges(freshReview, fresh.vendorRows);
+    // reader 保留實際廠商列號；比較完整 planner 輸入及重算結果，不把變更默默當成新確認。
+    if (JSON.stringify(fresh) !== JSON.stringify(existing) || freshUpdates === null ||
+      JSON.stringify(freshReview.plan) !== JSON.stringify(review.plan) ||
+      JSON.stringify(freshUpdates) !== JSON.stringify(updates) ||
+      [...freshReview.rows.values()].some((row) => row.action === "confirm" && !row.writable)) {
+      return stopBeforeWrite("prewrite_plan_changed");
+    }
+    client = freshSheet.client;
+    review = freshReview;
+    updates = freshUpdates;
+  } catch {
+    return stopBeforeWrite("prewrite_revalidation_failed");
+  }
+
+  // 6. 只用保留後重驗的計畫與 client；每一步寫好才記下來
   const { plan } = review;
   const steps: { step: ImportBatchStep; write: () => Promise<unknown> | null }[] = [
     { step: "events", write: () => plan.events.create.length === 0 ? null

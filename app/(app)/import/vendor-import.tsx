@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { hasImportCounts, importProblem } from "@/lib/import/client-result";
 
 type Field = "廠商名稱" | "聯絡方式" | "Email" | "電話" | "其他聯絡管道" | "聯絡窗口" | "窗口職稱" | "產業類別" | "備註";
 type Mapping = Record<Field, number | null>;
@@ -44,10 +45,19 @@ const btn = "rounded-lg px-5 py-2.5 font-medium disabled:opacity-60";
 const primary = `${btn} bg-rose-strong text-white hover:bg-rose-hover`;
 const secondary = `${btn} border border-line-strong bg-white text-ink hover:bg-cream`;
 
+class ImportReplyError extends Error {
+  readonly data: unknown;
+  readonly status: number;
+  constructor(data: unknown, status: number) {
+    super(importProblem(data, status, false).message);
+    this.data = data; this.status = status;
+  }
+}
+
 async function post(url: string, form: FormData) {
   const res = await fetch(url, { method: "POST", body: form });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? "處理時發生錯誤，請再試一次");
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body || typeof body !== "object" || body.ok === false) throw new ImportReplyError(body, res.status);
   return body;
 }
 
@@ -62,10 +72,13 @@ export default function VendorImport() {
   const [busy, setBusy] = useState<"" | "read" | "check" | "write">("");
   const [error, setError] = useState("");
   const [adjusting, setAdjusting] = useState(false);
+  const [writeBlocked, setWriteBlocked] = useState(false);
+  const writeGate = useRef<"idle" | "writing" | "blocked" | "done">("idle");
 
   const sheet = sheets[sheetIndex];
 
   async function readFile(next: File) {
+    if (writeGate.current !== "idle") return;
     setFile(next);
     setSheets([]);
     setCheck(null);
@@ -92,7 +105,8 @@ export default function VendorImport() {
   }
 
   async function commit(dryRun: boolean, f = file, index = sheetIndex, map = mapping) {
-    if (!f || !map) return;
+    if (!f || !map || writeGate.current !== "idle") return;
+    if (!dryRun) writeGate.current = "writing";
     setError("");
     setBusy(dryRun ? "check" : "write");
     try {
@@ -102,10 +116,17 @@ export default function VendorImport() {
       form.set("mapping", JSON.stringify(map));
       if (dryRun) form.set("dryRun", "1");
       const body = await post("/api/import/vendors/commit", form);
+      if (body.ok !== true || body.dryRun !== dryRun || !hasImportCounts(body.stats,
+        ["totalRows", "created", "mergedRows", "skippedNoName", "skippedExisting"]) || (dryRun && !Array.isArray(body.sample))) {
+        throw new ImportReplyError(null, 200);
+      }
       if (dryRun) setCheck({ stats: body.stats, sample: body.sample });
-      else setDone(body.stats);
+      else { writeGate.current = "done"; setDone(body.stats); }
     } catch (e) {
-      setError((e as Error).message);
+      const problem = importProblem(e instanceof ImportReplyError ? e.data : null, e instanceof ImportReplyError ? e.status : 0, !dryRun);
+      setError(problem.message);
+      if (problem.kind === "needs_review") { writeGate.current = "blocked"; setWriteBlocked(true); }
+      else if (!dryRun) writeGate.current = "idle";
     } finally {
       setBusy("");
     }
@@ -138,7 +159,7 @@ export default function VendorImport() {
             type="file"
             accept=".xlsx,.csv"
             className="sr-only"
-            disabled={busy !== ""}
+            disabled={busy !== "" || writeBlocked}
             onChange={(e) => {
               const next = e.target.files?.[0];
               if (next) void readFile(next);
@@ -213,7 +234,7 @@ export default function VendorImport() {
               </label>
             ))}
           </div>
-          <button type="button" onClick={() => void commit(true)} disabled={busy !== "" || mapping.廠商名稱 === null} className={`${primary} mt-5`}>
+          <button type="button" onClick={() => void commit(true)} disabled={busy !== "" || writeBlocked || mapping.廠商名稱 === null} className={`${primary} mt-5`}>
             {busy === "check" ? "計算中…" : "用這個對應重新計算"}
           </button>
           </div>
@@ -252,8 +273,8 @@ export default function VendorImport() {
               </table>
             </div>
           )}
-          <button type="button" onClick={() => void commit(false)} disabled={busy !== "" || check.stats.created === 0} className={`${primary} mt-5`}>
-            {busy === "write" ? "匯入中，請不要關閉頁面…" : `全部匯入 ${check.stats.created} 家廠商`}
+          <button type="button" onClick={() => void commit(false)} disabled={busy !== "" || writeBlocked || check.stats.created === 0} className={`${primary} mt-5`}>
+            {writeBlocked ? "待核對，請勿重送" : busy === "write" ? "匯入中，請不要關閉頁面…" : `全部匯入 ${check.stats.created} 家廠商`}
           </button>
         </section>
       )}
