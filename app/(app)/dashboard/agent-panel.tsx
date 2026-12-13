@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense, use, useEffect, useRef, useState } from "react";
 
 import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
 import { resumeMessage } from "@/lib/agent/create-event-card";
+import type { HomeEmptyState } from "@/lib/agent/home-empty";
 
 // 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁）。對話只存在這個頁面，重新整理就清空。
 
@@ -67,7 +68,7 @@ const SUGGESTIONS = [
   "今天還能寄幾封信？",
 ];
 
-export default function AgentPanel({ greeting }: { greeting: string }) {
+export default function AgentPanel({ greeting, emptyState }: { greeting: string; emptyState: Promise<HomeEmptyState> }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -106,6 +107,17 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
   }
 
   const empty = turns.length === 0;
+
+  // 首頁「建立活動」入口：直接在對話裡放一張建立活動卡片，不呼叫 AI、不跳到活動頁
+  function openCreateEvent() {
+    if (busy) return;
+    setError("");
+    setTurns([
+      ...turns,
+      { role: "user", content: "我要建立活動" },
+      { role: "assistant", content: "上傳活動企劃書，我會先幫你整理活動資料，你確認後按「建立活動」。", createEvent: { reason: "requested" }, resumeFor: "" },
+    ]);
+  }
 
   return (
     <div className={`mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-8 ${empty ? "pt-[12vh]" : "min-h-screen pt-8"}`}>
@@ -182,6 +194,9 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
 
         {empty && (
           <div className="mt-6">
+            <Suspense fallback={null}>
+              <EmptyStateEntries emptyState={emptyState} onCreateEvent={openCreateEvent} />
+            </Suspense>
             <p className="mb-2 text-[13px] font-medium text-ink-faint">可以這樣問</p>
             <div className="flex flex-wrap gap-2">
               {SUGGESTIONS.map((s) => (
@@ -325,6 +340,31 @@ function DraftCard({ draft: initial }: { draft: DraftCardData }) {
         </div>
       )}
     </li>
+  );
+}
+
+// 首頁空狀態入口：廠商名單空 → 匯入資料；活動紀錄空 → 建立活動；都有資料就不顯示
+function EmptyStateEntries({ emptyState, onCreateEvent }: { emptyState: Promise<HomeEmptyState>; onCreateEvent: () => void }) {
+  const { showImport, showCreateEvent } = use(emptyState);
+  if (!showImport && !showCreateEvent) return null;
+  return (
+    <div className="mb-6 rounded-xl border border-line bg-white px-4 py-4">
+      <p className="text-sm font-medium text-ink">先把資料準備好</p>
+      <ul className="mt-3 space-y-2 text-sm">
+        {showImport && (
+          <li className="flex flex-wrap items-center gap-3">
+            <span className="flex-1 text-ink-muted">廠商名單還是空的。把以前的廠商資料匯進來，Agent 才能幫你寫信。</span>
+            <Link href="/import" className="rounded-lg bg-rose-strong px-3 py-1.5 font-medium text-white hover:bg-rose-hover">匯入資料</Link>
+          </li>
+        )}
+        {showCreateEvent && (
+          <li className="flex flex-wrap items-center gap-3">
+            <span className="flex-1 text-ink-muted">活動紀錄還是空的。上傳企劃書建立這學期的活動。</span>
+            <button type="button" onClick={onCreateEvent} className="rounded-lg bg-rose-strong px-3 py-1.5 font-medium text-white hover:bg-rose-hover">建立活動</button>
+          </li>
+        )}
+      </ul>
+    </div>
   );
 }
 
