@@ -78,7 +78,7 @@ describe("⑤舊資料暫存的內部唯讀（完全離線）", () => {
       assert.equal(error.rowNumber, 3);
       assert.equal(error.expectedColumns, 35);
       assert.equal(error.actualColumns, 36);
-      assert.equal(error.message, "⑤舊資料暫存第 3 列有 36 欄，預期 35 欄，請核對試算表。");
+      assert.equal(error.message, "舊資料封存區第 3 列有 36 欄，預期 35 欄，請核對試算表。");
       assert.equal(error.message.includes(privateDetail), false);
       assert.equal(JSON.stringify(error).includes(privateDetail), false);
       return true;

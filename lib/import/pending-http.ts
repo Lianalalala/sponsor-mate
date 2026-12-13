@@ -27,14 +27,20 @@ export interface PendingDeps {
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function handlePending(access: Access, deps: PendingDeps): Promise<Response> {
+const BATCH_ID = /^IMP-[0-9]{8}-[0-9]{6}$/;
+
+/** batchIds：只看這幾批留下的列（剛上傳完的疑似重複頁、結果頁驗算用）；空的＝全部 */
+export async function handlePending(access: Access, deps: PendingDeps, batchIds: string[] = []): Promise<Response> {
+  if (batchIds.length > 20 || batchIds.some((id) => !BATCH_ID.test(id))) return json({ error: "批次編號格式不正確" }, 400);
+  const only = new Set(batchIds);
   const { user } = access;
   if (user.role !== "pr_lead" || !user.clubId) return json({ error: "只有公關長可以匯入舊資料" }, 403);
   const sheet = await deps.openSheet({ ...user, clubId: user.clubId });
   if (sheet.status !== "ok") return json({ error: "還沒有社團資料庫，或匯入功能還沒設定好。" }, 409);
 
   try {
-    const [existing, pending] = await Promise.all([readExistingSheets(sheet.client), readPending(sheet.client)]);
+    const [existing, all] = await Promise.all([readExistingSheets(sheet.client), readPending(sheet.client)]);
+    const pending = only.size === 0 ? all : { ...all, records: all.records.filter((record) => only.has(record.batchId)) };
     const store = deps.createStore(user.id, user.clubId);
     const mappings = await store.mappingsOf(pending.records.filter((r) => r.kind !== "legacy").map((r) => r.batchId));
     const counts = countPending(pending.records);

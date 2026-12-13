@@ -319,6 +319,17 @@ describe("匯入寫入：從舊資料封存區補寫", () => {
     assert.equal(res.summary.noNameRows, 1);
   });
 
+  it("只處理指定批次：別批的疑似重複不動", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const { store, log } = fakeStore(undefined, { mappings });
+    const res = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"], batchIds: ["IMP-20261213-100000"],
+    }), deps(sheet.client, store)));
+    assert.equal(res.code, "nothing");
+    assert.deepEqual(log, []);
+  });
+
   it("沒有待處理的列：不登記批次", async () => {
     const sheet = fakeSheet(emptyTables());
     const { store, log } = fakeStore();

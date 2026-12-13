@@ -201,7 +201,7 @@ assertStagingHeaders(headerRows[0]);
 - 標題須符合現有 35 欄規格；資料列超過 35 欄時，回報第一個異常列的
   `StagingColumnCountError`，保留 `schema_mismatch` 錯誤代碼並暫停本次讀取。
   錯誤額外提供 `rowNumber`、`expectedColumns`、`actualColumns`，例如
-  「⑤舊資料暫存第 5 列有 36 欄，預期 35 欄，請核對試算表。」；不包含儲存格內容。
+  「舊資料封存區第 5 列有 36 欄，預期 35 欄，請核對試算表。」；不包含儲存格內容。
 - 排除第 1 列標題與第 2 列說明，從第 3 列開始回傳 `{ rowNumber, values }`。
 - 保留中間空列、實際列號、儲存格型別及 Google 省略尾端空白格的形式。
   `values` 是副本，後續編輯不會改動原始回應。

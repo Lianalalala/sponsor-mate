@@ -58,4 +58,14 @@ describe("封存區待處理統計", () => {
     assert.equal(data.failed[0].stagingId, "A-3");
     assert.equal(data.failed[0].map, null);
   });
+
+  it("只看指定批次：別批留下的列不算；批次編號格式不對就擋下", async () => {
+    const staging = [row({ ...base, 暫存ID: "A-3", 原始列號: 4, 待確認原因: "整理失敗" })];
+    const deps = { openSheet: async () => ({ status: "ok" as const, client: client(staging), spreadsheetId: "s" }), createStore: () => store };
+    const other = await (await handlePending({ allowed: true, user: LEAD }, deps, ["IMP-20261213-100000"])).json();
+    assert.equal(other.counts.failedRows, 0);
+    const same = await (await handlePending({ allowed: true, user: LEAD }, deps, ["IMP-20261213-090000"])).json();
+    assert.equal(same.counts.failedRows, 1);
+    assert.equal((await handlePending({ allowed: true, user: LEAD }, deps, ["亂寫"])).status, 400);
+  });
 });

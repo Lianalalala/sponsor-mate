@@ -104,6 +104,8 @@ interface StagingInput {
   decisions: Record<string, GroupDecision>;
   /** 重新整理「整理失敗」的列：暫存ID → AI 拆出來的欄位 */
   rewashed: Map<string, AiFields | null>;
+  /** 只處理這幾批留下的列（剛上傳完的疑似重複頁）；空的＝全部 */
+  batchIds: Set<string>;
 }
 
 function parseSourceRow(value: unknown, sources: Map<string, SourceMap>): SourceRow | null {
@@ -219,7 +221,12 @@ export function parseCommitInput(body: unknown): UploadInput | StagingInput | nu
         rewashed.set(item.stagingId, ai);
       }
     }
-    return { mode: "staging", batchId: body.batchId, include: new Set(body.include as PendingKind[]), decisions, rewashed };
+    const batchIds = body.batchIds ?? [];
+    if (!Array.isArray(batchIds) || batchIds.length > 20 || !batchIds.every((id) => typeof id === "string" && BATCH_ID.test(id))) return null;
+    return {
+      mode: "staging", batchId: body.batchId, include: new Set(body.include as PendingKind[]), decisions, rewashed,
+      batchIds: new Set(batchIds as string[]),
+    };
   }
   return null;
 }
@@ -277,7 +284,8 @@ export function buildCommitPlan(input: UploadInput | StagingInput, context: Buil
   }
 
   const pending = context.pending!;
-  const records = pending.records.filter((item) => input.include.has(item.kind));
+  const records = pending.records.filter((item) =>
+    input.include.has(item.kind) && (input.batchIds.size === 0 || input.batchIds.has(item.batchId)));
   for (const id of input.rewashed.keys()) {
     if (!records.some((item) => item.stagingId === id && item.kind === "failed")) return { status: "changed" };
   }

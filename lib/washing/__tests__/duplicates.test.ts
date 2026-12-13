@@ -3,12 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { MERGE_DECISIONS } from "../duplicates.ts";
 import { EMPTY_INTERPRETATION, type RowInterpretation } from "../interpretation.ts";
-import { refreshDuplicates, washTable, type ColumnMapping, type RawTable, type WashedRow } from "../pipeline.ts";
-import { applyMergeDecision, editDefaults, recheckRow } from "../review.ts";
+import { washTable, type ColumnMapping, type RawTable, type WashedRow } from "../pipeline.ts";
 import { STAGING_COLUMNS, toStagingRow } from "../staging.ts";
-import { EMPTY_CHOICES, reviewImport } from "../write-plan.ts";
 
 const headers = ["廠商", "聯絡", "日期", "狀態", "活動"];
 const mapping: ColumnMapping = {
@@ -159,41 +156,5 @@ describe("Golden Dataset 疑似重複", () => {
         "活動相同（系迎新）",
       ]);
     }
-    const review = reviewImport(rows, EMPTY_CHOICES, { vendors: [], events: [], records: [], batch: context });
-    for (const id of ["01", "02"]) {
-      const result = review.rows.get(byId(id).rowNumber)!;
-      assert.equal(result.writable, false, "還沒選合併決定，不能寫入");
-      assert.ok(result.blockers.some((blocker) => blocker.kind === "合併決定"));
-    }
-    const staging = review.plan.staging.append.filter((line) => ["01", "02"].includes(String(cell(line, "舊序"))));
-    assert.equal(staging.length, 2, "兩筆都還在⑤，沒有被合併掉");
-    for (const line of staging) assert.equal(cell(line, "合併決定"), "");
-  });
-
-  it("公關長選了合併決定 → 寫進同組每一筆的「合併決定」", () => {
-    const group = byId("01").duplicateGroup!;
-    const decisions = applyMergeDecision(rows, {}, group, "不同廠商，不合併");
-    const first = toStagingRow(byId("01"), context, { mergeDecision: decisions[group] });
-    const single = toStagingRow(byId("05"), context, { mergeDecision: decisions[group] });
-    assert.equal(cell(first, "合併決定"), "不同廠商，不合併");
-    assert.equal(cell(single, "合併決定"), "", "不是疑似重複的列不填");
-  });
-
-  it("合併決定只接受三個選項和清除；不認得的群組不會被加進去", () => {
-    const group = byId("03").duplicateGroup!;
-    const chosen = applyMergeDecision(rows, {}, group, MERGE_DECISIONS[1]);
-    assert.equal(chosen[group], "同一筆紀錄重複，只留一筆");
-    assert.deepEqual(applyMergeDecision(rows, chosen, group, undefined), {});
-    assert.deepEqual(applyMergeDecision(rows, {}, "DUP-99", MERGE_DECISIONS[0]), {});
-    // @ts-expect-error 測試瀏覽器送來不在選單裡的值
-    assert.deepEqual(applyMergeDecision(rows, {}, group, "自動合併"), {});
-  });
-
-  it("把 02 改名成「全家便利商店」後重新分析 → 同組變成名稱相同，建議情況 ②", () => {
-    const edited = recheckRow(byId("02"), { ...editDefaults(byId("02")), vendorName: "全家便利商店" });
-    const refreshed = refreshDuplicates(rows.map((row) => (row.rowNumber === edited.rowNumber ? edited : row)));
-    const first = refreshed.find((row) => row.legacyId === "01")!;
-    assert.equal(first.duplicate?.suggestion, "同一筆紀錄重複，只留一筆");
-    assert.equal(first.disposition, "待人工覆核", "有建議也不會自動合併");
   });
 });

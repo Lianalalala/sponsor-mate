@@ -16,7 +16,7 @@ export default async function ImportStep() {
       step="import"
       back="/onboarding/database"
       title="匯入廠商資料"
-      description="把歷屆的廠商名單（Excel／CSV）丟進來，確認一次欄位對應，就會整批寫進社團資料庫。目前只匯入廠商和聯絡方式。"
+      description="把歷屆的廠商名單（Excel／CSV）丟進來，確認一次欄位對應，整理好的廠商就會直接寫進廠商名單；疑似重複的由你決定要不要合併。目前只匯入廠商和聯絡方式。"
       preview={<WashPreview />}
     >
       <div className="space-y-3">
@@ -38,8 +38,8 @@ function WashPreview() {
       {[
         ["上傳", "Excel／CSV"],
         ["對應欄位", "系統先猜好，你確認一次"],
-        ["檢查", "同名合併、沒有名稱的跳過"],
-        ["寫入", "① 廠商"],
+        ["整理", "可確定的直接寫進廠商名單"],
+        ["疑似重複", "由你決定合併或分開"],
       ].map(([title, sub], i) => (
         <div key={title} className="flex items-center gap-3">
           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-soft text-xs text-rose-strong">{i + 1}</span>
