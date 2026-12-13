@@ -1,30 +1,45 @@
-// 匯入舊資料的「照計畫寫入」：POST /api/import/commit。只能在伺服器端 import。
+// 匯入舊資料的「寫入」：POST /api/import/commit（D-041）。只能在伺服器端 import。
 //
+// 兩種模式：
+//   upload   第 3 步整理完：可確定的列寫進廠商名單，每一列都在舊資料封存區留底
+//   staging  從封存區補寫：疑似重複頁的決定（include: duplicate），或重新分類舊版匯入、重新整理失敗的列
+//            （include: legacy、failed）。資料來源是封存區的「待處理」列，不是瀏覽器送來的內容
+//
+// 流程：
 //   1. 檢查來源、登入、公關長
-//   2. 讀社團試算表①②③的最新內容，用同一套規則（reviewImport）重算寫入計畫，不相信瀏覽器算的結果
-//   3. 公關長確認的列，重算後如果被擋住（例如有人剛加了同名廠商）→ 整批不寫，請重新確認（12/4 定案）
+//   2. 讀試算表最新的廠商名單（和封存區），用同一套規則重算寫入計畫，不相信瀏覽器算的結果
+//   3. 驗算（寫入列＋留在封存區的列＋去除的重複列＝總列數）對不上就不寫
 //   4. 在 Neon 登記這一批（同一批只寫一次、同一社團同時只寫一批）
-//   5. 保留後重查身分、Sheet binding 與①②③；資料／列號／計畫改變就零寫入、保留等核對
-//   6. 依序寫 ②活動 → ①新增廠商 → ①更新廠商 → ③往來紀錄 → ⑤留底，每寫好一步就記下來
-//   7. 寫到一半或結果不明 → 標成等核對，不自動重寫（「繼續寫入」之後再做）
+//   5. 保留後重查身分、試算表綁定和資料；有變動就零寫入、保留等核對
+//   6. 依序寫 廠商新增 → 廠商更新 → 封存區，每寫好一步就記下來；寫到一半或結果不明就標等核對，不自動重寫
 //
-// 回應只含固定代碼、訊息和列號，不含 token、試算表 ID 或儲存格內容；紀錄只記代碼。
+// 只寫廠商名單和封存區，不寫活動紀錄、往來紀錄。
+// 回應只含固定代碼、訊息和統計，不含 token、試算表 ID 或儲存格內容；紀錄只記代碼。
 
 import type { CurrentUser } from "../current-member.ts";
 import type { ImportBatchStep } from "../db/index.ts";
-import { ExistingSheetError, readExistingSheets, type ExistingReadClient } from "../sheets/existing-read.ts";
+import { ExistingSheetError, readExistingSheets, type ExistingReadClient, type ExistingSheetData } from "../sheets/existing-read.ts";
 import { SHEET_NAMES } from "../sheets/schema.ts";
 import { describeSheetsError, SheetsError, type SheetCell } from "../sheets/transport.ts";
-import type { WashedRow } from "../washing/pipeline.ts";
-import {
-  EVENT_COLUMNS,
-  RECORD_COLUMNS,
-  reviewImport,
-  VENDOR_COLUMNS,
-  type ImportChoices,
-  type ImportReview,
-} from "../washing/write-plan.ts";
+import { isContactMethod } from "../washing/contact.ts";
+import { STAGING_COLUMNS } from "../washing/staging.ts";
+import { VENDOR_COLUMNS, type SheetRow, type VendorColumn } from "../washing/write-plan.ts";
 import type { BatchStore } from "./batch-store.ts";
+import { MERGE_FIELDS, type ImportExistingVendor } from "./classify.ts";
+import { isValidSourceMap, type SourceMap } from "./column-map.ts";
+import { mapFor, readPending, type PendingData } from "./pending.ts";
+import { candidateFromStaging, type PendingKind } from "./staging-row.ts";
+import {
+  combineSummaries,
+  isBalanced,
+  planDuplicates,
+  planImport,
+  type GroupBlocker,
+  type GroupDecision,
+  type ImportPlan,
+  type ImportSummary,
+} from "./vendor-plan.ts";
+import { rewashWithAi, type AiFields, type SourceRow, type VendorCandidate } from "./vendor-row.ts";
 
 export const MAX_IMPORT_ROWS = 500;
 
@@ -47,20 +62,12 @@ export interface CommitDeps {
 
 export type CommitErrorCode =
   | "bad_request" | "not_signed_in" | "forbidden" | "not_configured" | "no_spreadsheet"
-  | "sheet_unreadable" | "changed" | "already_done" | "busy" | "needs_review";
-
-export interface CommitCounts {
-  events: number;
-  vendorsCreated: number;
-  vendorsUpdated: number;
-  records: number;
-  staging: number;
-}
+  | "sheet_unreadable" | "changed" | "blocked" | "mismatch" | "nothing" | "already_done" | "busy" | "needs_review";
 
 const json = (body: unknown, status: number) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
-const fail = (status: number, code: CommitErrorCode, message: string, rows?: number[]) =>
-  json({ ok: false, code, message, ...(rows ? { rows } : {}) }, status);
+const fail = (status: number, code: CommitErrorCode, message: string, extra: Record<string, unknown> = {}) =>
+  json({ ok: false, code, message, ...extra }, status);
 
 const NEEDS_REVIEW_MESSAGE =
   "寫入社團資料庫時中斷，可能只寫進一部分。系統已暫停這個社團的匯入，請不要手動修改試算表，並聯絡專案開發者核對。";
@@ -73,50 +80,297 @@ function isSameOrigin(request: Request, baseUrl: string): boolean {
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+const shortText = (value: unknown, max = 2000): value is string => typeof value === "string" && value.length <= max;
+const ROW_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const BATCH_ID = /^IMP-[0-9]{8}-[0-9]{6}$/;
+const NAME_TEXT = /^[^\p{Cc}\u2028\u2029]{1,100}$/u;
 
-interface CommitInput {
+// ---------- 解析請求 ----------
+
+interface UploadInput {
+  mode: "upload";
   batchId: string;
-  sourceName: string;
-  rows: WashedRow[];
-  choices: ImportChoices;
+  sources: SourceMap[];
+  /** 瀏覽器整理好的列；伺服器只沿用 AI 拆出來的欄位，其他用原文重算 */
+  rows: { row: SourceRow; ai: AiFields }[];
+  failed: SourceRow[];
+  exactDuplicates: number;
 }
 
-/** 只檢查形狀和上限；內容的對錯由 reviewImport 判斷 */
-function parseInput(body: unknown): CommitInput | null {
-  if (!record(body)) return null;
-  const { batchId, sourceName, rows, choices } = body;
-  if (typeof batchId !== "string" || !/^IMP-[0-9]{8}-[0-9]{6}$/.test(batchId)) return null;
-  if (typeof sourceName !== "string" || sourceName.trim() === "" || sourceName.length > 200 ||
-    /[\p{Cc}\u2028\u2029]/u.test(sourceName)) return null;
-  if (!Array.isArray(rows) || rows.length === 0 || rows.length > MAX_IMPORT_ROWS) return null;
-  const numbers = new Set<number>();
-  for (const row of rows) {
-    if (!record(row) || !Number.isInteger(row.rowNumber) || numbers.has(row.rowNumber as number)) return null;
-    numbers.add(row.rowNumber as number);
+interface StagingInput {
+  mode: "staging";
+  batchId: string;
+  include: Set<PendingKind>;
+  decisions: Record<string, GroupDecision>;
+  /** 重新整理「整理失敗」的列：暫存ID → AI 拆出來的欄位 */
+  rewashed: Map<string, AiFields | null>;
+}
+
+function parseSourceRow(value: unknown, sources: Map<string, SourceMap>): SourceRow | null {
+  if (!record(value) || typeof value.id !== "string" || !ROW_ID.test(value.id)) return null;
+  if (!Number.isSafeInteger(value.rowNumber) || (value.rowNumber as number) < 1) return null;
+  if (typeof value.source !== "string" || !record(value.raw)) return null;
+  const map = sources.get(value.source);
+  if (!map) return null;
+  const keys = new Set(map.keys);
+  const raw: Record<string, string> = {};
+  for (const [key, cell] of Object.entries(value.raw)) {
+    if (!keys.has(key) || !shortText(cell, 5000)) return null;
+    raw[key] = cell;
   }
-  if (!record(choices)) return null;
-  const keys = ["actions", "eventByLabel", "eventByRow", "mergeDecisions", "keepRow", "vendorMatch", "fieldChoices"] as const;
-  if (!keys.every((key) => record(choices[key]))) return null;
-  return { batchId, sourceName: sourceName.trim(), rows: rows as WashedRow[], choices: choices as unknown as ImportChoices };
+  return { id: value.id, rowNumber: value.rowNumber as number, source: value.source, raw };
 }
 
-const columnLetter = (index: number) => String.fromCharCode(65 + index); // ①最多 16 欄，A～P
-const ordered = <C extends string>(columns: readonly C[], row: Record<C, string | number>): SheetCell[] =>
-  columns.map((column) => row[column]);
+function parseAiFields(value: unknown): AiFields | null | undefined {
+  if (value === null) return null;
+  if (!record(value)) return undefined;
+  const { contactMethod, contactInfo, contactPerson, otherChannels } = value;
+  if (contactMethod !== null && !(typeof contactMethod === "string" && isContactMethod(contactMethod))) return undefined;
+  if (!shortText(contactInfo) || !shortText(contactPerson) || !shortText(otherChannels)) return undefined;
+  return { contactMethod, contactInfo, contactPerson, otherChannels } as AiFields;
+}
 
-/** ①更新既有廠商：每個要改的欄位一個儲存格；找不到那一列就回傳 null（試算表變了） */
-function vendorUpdateRanges(review: ImportReview, vendorRows: Record<string, number>) {
-  const ranges: { range: string; values: SheetCell[][] }[] = [];
-  for (const update of review.plan.vendors.update) {
-    const rowNumber = vendorRows[update.vendorId];
-    if (!rowNumber) return null;
+function parseDecision(value: unknown): GroupDecision | null {
+  if (!record(value)) return null;
+  if (value.kind === "skip") return { kind: "skip" };
+  if (value.kind === "merge") {
+    if (value.target !== undefined && !(typeof value.target === "string" && value.target.length <= 40)) return null;
+    const fields: Partial<Record<(typeof MERGE_FIELDS)[number], string>> = {};
+    if (value.fields !== undefined) {
+      if (!record(value.fields)) return null;
+      for (const [field, pick] of Object.entries(value.fields)) {
+        if (!(MERGE_FIELDS as readonly string[]).includes(field) || !shortText(pick)) return null;
+        fields[field as (typeof MERGE_FIELDS)[number]] = pick;
+      }
+    }
+    return { kind: "merge", ...(typeof value.target === "string" ? { target: value.target } : {}), fields };
+  }
+  if (value.kind === "separate") {
+    const names: Record<string, string> = {};
+    if (value.names !== undefined) {
+      if (!record(value.names)) return null;
+      for (const [id, name] of Object.entries(value.names)) {
+        if (!ROW_ID.test(id) || typeof name !== "string" || !NAME_TEXT.test(name.trim())) return null;
+        names[id] = name.trim();
+      }
+    }
+    return { kind: "separate", names };
+  }
+  return null;
+}
+
+export function parseCommitInput(body: unknown): UploadInput | StagingInput | null {
+  if (!record(body) || typeof body.batchId !== "string" || !BATCH_ID.test(body.batchId)) return null;
+  if (body.mode === "upload") {
+    if (!Array.isArray(body.sources) || body.sources.length === 0 || body.sources.length > 20) return null;
+    if (!body.sources.every(isValidSourceMap)) return null;
+    const sources = new Map((body.sources as SourceMap[]).map((map) => [map.source, map]));
+    if (sources.size !== body.sources.length) return null;
+    if (!Array.isArray(body.rows) || !Array.isArray(body.failed)) return null;
+    if (!Number.isSafeInteger(body.exactDuplicates) || (body.exactDuplicates as number) < 0 || (body.exactDuplicates as number) > 100000) return null;
+    const total = body.rows.length + body.failed.length;
+    if (total === 0 || total > MAX_IMPORT_ROWS) return null;
+    const ids = new Set<string>();
+    const unique = (row: SourceRow) => !ids.has(`${row.source}\u0000${row.id}`) && ids.add(`${row.source}\u0000${row.id}`);
+    const rows: UploadInput["rows"] = [];
+    for (const item of body.rows) {
+      const row = parseSourceRow(item, sources);
+      const ai = record(item) ? parseAiFields(item.ai ?? null) : undefined;
+      if (!row || ai === undefined || !unique(row)) return null;
+      rows.push({ row, ai: ai ?? { contactMethod: null, contactInfo: "", contactPerson: "", otherChannels: "" } });
+    }
+    const failed: SourceRow[] = [];
+    for (const item of body.failed) {
+      const row = parseSourceRow(item, sources);
+      if (!row || !unique(row)) return null;
+      failed.push(row);
+    }
+    // 不同來源的列號可能一樣：代號加上來源序號，封存區的暫存ID 才不會重複
+    const sourceIndex = new Map([...sources.keys()].map((source, i) => [source, i + 1]));
+    const scoped = (row: SourceRow): SourceRow => ({ ...row, id: sources.size > 1 ? `S${sourceIndex.get(row.source)}-${row.id}` : row.id });
+    return {
+      mode: "upload",
+      batchId: body.batchId,
+      sources: [...sources.values()],
+      rows: rows.map(({ row, ai }) => ({ row: scoped(row), ai })),
+      failed: failed.map(scoped),
+      exactDuplicates: body.exactDuplicates as number,
+    };
+  }
+  if (body.mode === "staging") {
+    const kinds: PendingKind[] = ["duplicate", "failed", "legacy"];
+    if (!Array.isArray(body.include) || body.include.length === 0 || !body.include.every((k) => kinds.includes(k as PendingKind))) return null;
+    const decisions: Record<string, GroupDecision> = {};
+    if (body.decisions !== undefined) {
+      if (!record(body.decisions) || Object.keys(body.decisions).length > MAX_IMPORT_ROWS) return null;
+      for (const [signature, value] of Object.entries(body.decisions)) {
+        const decision = parseDecision(value);
+        if (!decision || signature.length > 20000) return null;
+        decisions[signature] = decision;
+      }
+    }
+    const rewashed = new Map<string, AiFields | null>();
+    if (body.rewashed !== undefined) {
+      if (!Array.isArray(body.rewashed) || body.rewashed.length > MAX_IMPORT_ROWS) return null;
+      for (const item of body.rewashed) {
+        if (!record(item) || typeof item.stagingId !== "string" || !ROW_ID.test(item.stagingId) || rewashed.has(item.stagingId)) return null;
+        const ai = parseAiFields(item.ai ?? null);
+        if (ai === undefined) return null;
+        rewashed.set(item.stagingId, ai);
+      }
+    }
+    return { mode: "staging", batchId: body.batchId, include: new Set(body.include as PendingKind[]), decisions, rewashed };
+  }
+  return null;
+}
+
+// ---------- 算寫入計畫 ----------
+
+export function importVendors(data: ExistingSheetData): ImportExistingVendor[] {
+  return data.vendors.map((vendor) => {
+    const details = data.vendorDetails[vendor.id];
+    return {
+      ...vendor,
+      phone: details?.phone ?? "",
+      title: details?.title ?? "",
+      industry: details?.industry ?? "",
+      contactNote: details?.contactNote ?? "",
+      notes: details?.notes ?? "",
+    };
+  });
+}
+
+/** 這一批新增的廠商，當成「已存在」給疑似重複頁的計畫用（算新 ID、檢查同名） */
+function asExisting(row: SheetRow<VendorColumn>): ImportExistingVendor {
+  const method = String(row.主要聯絡方式);
+  return {
+    id: String(row.廠商ID), name: String(row.廠商名稱), email: String(row.Email) || null,
+    contactMethod: isContactMethod(method) ? method : null, contactInfo: String(row.主要聯絡資訊),
+    contactPerson: String(row.聯絡窗口) || null, otherChannels: String(row.其他聯絡管道) || null,
+    stopContact: row.廠商主動要求停止聯絡 === "是", phone: String(row.電話), title: String(row.窗口職稱),
+    industry: String(row.產業類別), contactNote: String(row.聯絡備註), notes: String(row.備註),
+  };
+}
+
+type Built =
+  | { status: "ok"; plan: ImportPlan; summary: ImportSummary; rowCount: number }
+  | { status: "blocked"; blockers: GroupBlocker[] }
+  | { status: "changed" }
+  | { status: "nothing" };
+
+interface BuildContext {
+  existing: ExistingSheetData;
+  pending: PendingData | null;
+  mappings: Record<string, unknown>;
+  batch: { batchId: string; createdAt: string; createdBy: string };
+}
+
+export function buildCommitPlan(input: UploadInput | StagingInput, context: BuildContext): Built {
+  const existing = importVendors(context.existing);
+  const { batch } = context;
+
+  if (input.mode === "upload") {
+    const targetsOf = new Map(input.sources.map((map) => [map.source, Object.fromEntries(map.keys.map((key, i) => [key, map.targets[i]]))]));
+    const candidates = input.rows.map(({ row, ai }) => rewashWithAi(row, targetsOf.get(row.source)!, ai));
+    const { plan, summary } = planImport({ candidates, failed: input.failed, existing, exactDuplicates: input.exactDuplicates, batch });
+    return { status: "ok", plan, summary, rowCount: candidates.length + input.failed.length };
+  }
+
+  const pending = context.pending!;
+  const records = pending.records.filter((item) => input.include.has(item.kind));
+  for (const id of input.rewashed.keys()) {
+    if (!records.some((item) => item.stagingId === id && item.kind === "failed")) return { status: "changed" };
+  }
+  const candidates: VendorCandidate[] = [];
+  for (const item of records) {
+    if (candidates.length >= MAX_IMPORT_ROWS) break;
+    if (item.kind === "failed") {
+      if (!input.rewashed.has(item.stagingId)) continue; // 這次沒重新整理的列維持整理失敗
+      const map = mapFor(item, context.mappings);
+      if (!map) return { status: "changed" };
+      const targets = Object.fromEntries(map.keys.map((key, i) => [key, map.targets[i]]));
+      candidates.push(rewashWithAi(
+        { id: item.stagingId, rowNumber: item.rowNumber, source: item.source, raw: item.raw, stagingId: item.stagingId },
+        targets,
+        input.rewashed.get(item.stagingId) ?? null,
+      ));
+      continue;
+    }
+    candidates.push(candidateFromStaging(item, item.kind === "duplicate" ? mapFor(item, context.mappings) : null));
+  }
+  if (candidates.length === 0) return { status: "nothing" };
+
+  const first = planImport({ candidates, failed: [], existing, exactDuplicates: 0, batch });
+  const signatures = new Set(first.classification.groups.map((group) => group.signature));
+  if (Object.keys(input.decisions).some((signature) => !signatures.has(signature))) return { status: "changed" };
+  const second = planDuplicates({
+    groups: first.classification.groups,
+    decisions: input.decisions,
+    candidates,
+    existing: [...existing, ...first.plan.vendorsCreate.map(asExisting)],
+    batch,
+  });
+  if (second.blockers.length > 0) return { status: "blocked", blockers: second.blockers };
+
+  const stagingUpdate = new Map(first.plan.stagingUpdate.map((update) => [update.stagingId, update]));
+  for (const update of second.plan.stagingUpdate) stagingUpdate.set(update.stagingId, update);
+  const plan: ImportPlan = {
+    vendorsCreate: [...first.plan.vendorsCreate, ...second.plan.vendorsCreate],
+    vendorsUpdate: second.plan.vendorsUpdate,
+    stagingAppend: [],
+    stagingUpdate: [...stagingUpdate.values()],
+  };
+  return { status: "ok", plan, summary: combineSummaries(first.summary, second.summary), rowCount: candidates.length };
+}
+
+// ---------- 寫入 ----------
+
+/** 0 → A、25 → Z、26 → AA（封存區有 35 欄） */
+export function columnLetter(index: number): string {
+  let n = index + 1;
+  let out = "";
+  while (n > 0) {
+    const rest = (n - 1) % 26;
+    out = String.fromCharCode(65 + rest) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+type Ranges = { range: string; values: SheetCell[][] }[];
+
+/** 每個要改的欄位一個儲存格；找不到那一列就回傳 null（試算表變了） */
+function updateRanges(plan: ImportPlan, vendorRows: Record<string, number>, stagingRows: Record<string, number>) {
+  const vendors: Ranges = [];
+  for (const update of plan.vendorsUpdate) {
+    const row = vendorRows[update.vendorId];
+    if (!row) return null;
     for (const [column, value] of Object.entries(update.changes)) {
-      const index = VENDOR_COLUMNS.indexOf(column as (typeof VENDOR_COLUMNS)[number]);
+      const index = VENDOR_COLUMNS.indexOf(column as VendorColumn);
       if (index === -1 || value === undefined) continue;
-      ranges.push({ range: `'${SHEET_NAMES.vendors}'!${columnLetter(index)}${rowNumber}`, values: [[value]] });
+      vendors.push({ range: `'${SHEET_NAMES.vendors}'!${columnLetter(index)}${row}`, values: [[value]] });
     }
   }
-  return ranges;
+  const staging: Ranges = [];
+  for (const update of plan.stagingUpdate) {
+    const row = stagingRows[update.stagingId];
+    if (!row) return null;
+    for (const [column, value] of Object.entries(update.changes)) {
+      const index = STAGING_COLUMNS.indexOf(column as (typeof STAGING_COLUMNS)[number]);
+      if (index === -1 || value === undefined) continue;
+      staging.push({ range: `'${SHEET_NAMES.staging}'!${columnLetter(index)}${row}`, values: [[value]] });
+    }
+  }
+  return { vendors, staging };
+}
+
+async function readState(client: ImportWriteClient, input: UploadInput | StagingInput, store: BatchStore) {
+  const existing = await readExistingSheets(client);
+  if (input.mode === "upload") return { existing, pending: null, mappings: {} };
+  const pending = await readPending(client);
+  const batchIds = pending.records.filter((item) => item.kind !== "legacy").map((item) => item.batchId);
+  const mappings = await store.mappingsOf(batchIds);
+  return { existing, pending, mappings };
 }
 
 export async function handleImportCommit(request: Request, deps: CommitDeps): Promise<Response> {
@@ -127,9 +381,9 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   if (user.role !== "pr_lead" || !user.clubId) return fail(403, "forbidden", "只有公關長可以匯入舊資料。");
   const clubUser = { ...user, clubId: user.clubId };
 
-  let input: CommitInput | null = null;
+  let input: UploadInput | StagingInput | null = null;
   try {
-    input = parseInput(await request.json());
+    input = parseCommitInput(await request.json());
   } catch { /* 不是 JSON */ }
   if (!input) {
     return fail(400, "bad_request", `資料格式不正確，或超過一次 ${MAX_IMPORT_ROWS} 列的上限，請重新整理頁面再試。`);
@@ -143,47 +397,42 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   }
   const { spreadsheetId } = sheet;
   let client = sheet.client;
+  const store = deps.createStore(user.id, clubUser.clubId);
 
   // 2. 用試算表的最新內容重算
-  let existing;
+  let state;
   try {
-    existing = await readExistingSheets(client);
+    state = await readState(client, input, store);
   } catch (error) {
     if (error instanceof ExistingSheetError) return fail(409, "sheet_unreadable", error.message);
     console.error("import commit: 讀取社團試算表失敗", describeSheetsError(error));
     return fail(502, "sheet_unreadable", "暫時讀不到社團資料庫，這批還沒有寫入，請稍後再試。");
   }
-  const createdAt = deps.now().toISOString();
-  let review: ImportReview;
-  try {
-    review = reviewImport(input.rows, input.choices, {
-      vendors: existing.vendors,
-      events: existing.events,
-      records: existing.records,
-      batch: { batchId: input.batchId, sourceName: input.sourceName, createdAt, createdBy: user.email },
-    });
-  } catch {
-    return fail(400, "bad_request", "資料格式不正確，請重新整理頁面再試。");
+  const batch = { batchId: input.batchId, createdAt: deps.now().toISOString(), createdBy: user.email };
+  let built = buildCommitPlan(input, { ...state, batch });
+  if (built.status === "changed") {
+    return fail(409, "changed", "舊資料封存區或廠商名單剛剛有變動，這批還沒有寫入，請重新整理頁面再試。");
   }
-
-  // 3. 確認的列重算後被擋住 → 整批不寫
-  const changed = [...review.rows.values()]
-    .filter((row) => row.action === "confirm" && !row.writable)
-    .map((row) => row.rowNumber);
-  let updates = vendorUpdateRanges(review, existing.vendorRows);
-  if (changed.length > 0 || updates === null) {
-    return fail(409, "changed",
-      "社團資料庫在你確認之後有變動，有些確認的列現在需要重新處理。這批還沒有寫入，請重新整理頁面、重新確認後再寫入。",
-      changed);
+  if (built.status === "nothing") return fail(409, "nothing", "沒有需要處理的列。");
+  if (built.status === "blocked") {
+    return fail(409, "blocked", "有些疑似重複的組還不能寫入，請依提示修改。這批還沒有寫入。", { blockers: built.blockers });
   }
-  if (review.plan.staging.update.length > 0) {
-    // 從⑤讀回待處理列的功能還沒做；正常操作不會走到這裡
-    return fail(400, "bad_request", "目前還不支援重新處理暫存的資料。");
+  // 3. 驗算
+  if (!isBalanced(built.summary)) {
+    console.error("import commit: 驗算對不上，未寫入");
+    return fail(500, "mismatch", "列數驗算對不上，這批沒有寫入。請聯絡專案開發者。");
   }
+  let ranges = updateRanges(built.plan, state.existing.vendorRows, state.pending?.rowOf ?? {});
+  if (!ranges) return fail(409, "changed", "社團資料庫剛剛有變動，這批還沒有寫入，請重新整理頁面再試。");
 
   // 4. 登記這一批
-  const store = deps.createStore(user.id, clubUser.clubId);
-  const reservation = await store.reserve({ batchId: input.batchId, spreadsheetId, rowCount: input.rows.length });
+  const reservation = await store.reserve({
+    batchId: input.batchId,
+    spreadsheetId,
+    rowCount: built.rowCount,
+    kind: input.mode,
+    ...(input.mode === "upload" ? { columnMapping: input.sources } : {}),
+  });
   if (reservation.status === "already_done") return fail(409, "already_done", "這批資料已經寫入過了，不會重複寫入。");
   if (reservation.status === "sheet_changed") {
     return fail(409, "changed", "社團資料庫剛剛被換過，這批還沒有寫入，請重新整理頁面。");
@@ -202,7 +451,7 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     return fail(409, "needs_review", "批次保留後的資料或權限無法確認，這批尚未寫入。請勿重送，請聯絡專案開發者核對保留批次。");
   }
 
-  // 保留前的讀取可能早於另一批已完成的寫入；不能沿用舊 ID、列號或計畫。
+  // 5. 保留前的讀取可能早於另一批已完成的寫入；不能沿用舊 ID、列號或計畫。
   // 這不是 Neon／Sheets 分散式交易，重驗後的外部人工修改仍須另外管制。
   try {
     const current = await deps.getUser(request.headers);
@@ -214,37 +463,40 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     if (freshSheet.status !== "ok" || freshSheet.spreadsheetId !== spreadsheetId) {
       return stopBeforeWrite("prewrite_binding_changed");
     }
-    const fresh = await readExistingSheets(freshSheet.client);
-    const freshReview = reviewImport(input.rows, input.choices, {
-      vendors: fresh.vendors, events: fresh.events, records: fresh.records,
-      batch: { batchId: input.batchId, sourceName: input.sourceName, createdAt, createdBy: user.email },
-    });
-    const freshUpdates = vendorUpdateRanges(freshReview, fresh.vendorRows);
-    // reader 保留實際廠商列號；比較完整 planner 輸入及重算結果，不把變更默默當成新確認。
-    if (JSON.stringify(fresh) !== JSON.stringify(existing) || freshUpdates === null ||
-      JSON.stringify(freshReview.plan) !== JSON.stringify(review.plan) ||
-      JSON.stringify(freshUpdates) !== JSON.stringify(updates) ||
-      [...freshReview.rows.values()].some((row) => row.action === "confirm" && !row.writable)) {
+    const fresh = await readState(freshSheet.client, input, store);
+    const freshBuilt = buildCommitPlan(input, { ...fresh, batch });
+    const freshRanges = freshBuilt.status === "ok"
+      ? updateRanges(freshBuilt.plan, fresh.existing.vendorRows, fresh.pending?.rowOf ?? {})
+      : null;
+    if (freshBuilt.status !== "ok" || !freshRanges ||
+      JSON.stringify(fresh) !== JSON.stringify(state) ||
+      JSON.stringify(freshBuilt.plan) !== JSON.stringify(built.plan) ||
+      JSON.stringify(freshRanges) !== JSON.stringify(ranges)) {
       return stopBeforeWrite("prewrite_plan_changed");
     }
     client = freshSheet.client;
-    review = freshReview;
-    updates = freshUpdates;
+    built = freshBuilt;
+    ranges = freshRanges;
   } catch {
     return stopBeforeWrite("prewrite_revalidation_failed");
   }
 
   // 6. 只用保留後重驗的計畫與 client；每一步寫好才記下來
-  const { plan } = review;
-  const steps: { step: ImportBatchStep; write: () => Promise<unknown> | null }[] = [
-    { step: "events", write: () => plan.events.create.length === 0 ? null
-      : client.appendRows(`'${SHEET_NAMES.events}'`, plan.events.create.map((row) => ordered(EVENT_COLUMNS, row))) },
-    { step: "vendors_create", write: () => plan.vendors.create.length === 0 ? null
-      : client.appendRows(`'${SHEET_NAMES.vendors}'`, plan.vendors.create.map((row) => ordered(VENDOR_COLUMNS, row))) },
-    { step: "vendors_update", write: () => updates.length === 0 ? null : client.updateRanges(updates) },
-    { step: "records", write: () => plan.records.create.length === 0 ? null
-      : client.appendRows(`'${SHEET_NAMES.records}'`, plan.records.create.map((row) => ordered(RECORD_COLUMNS, row))) },
-    { step: "staging", write: () => client.appendRows(`'${SHEET_NAMES.staging}'`, plan.staging.append) },
+  const { plan } = built;
+  const { vendors: vendorRanges, staging: stagingRanges } = ranges;
+  const steps: { step: ImportBatchStep; write: () => Promise<unknown> }[] = [
+    { step: "vendors_create", write: async () => {
+      if (plan.vendorsCreate.length > 0) {
+        await client.appendRows(`'${SHEET_NAMES.vendors}'`, plan.vendorsCreate.map((row) => VENDOR_COLUMNS.map((column) => row[column])));
+      }
+    } },
+    { step: "vendors_update", write: async () => {
+      if (vendorRanges.length > 0) await client.updateRanges(vendorRanges);
+    } },
+    { step: "staging", write: async () => {
+      if (plan.stagingAppend.length > 0) await client.appendRows(`'${SHEET_NAMES.staging}'`, plan.stagingAppend);
+      if (stagingRanges.length > 0) await client.updateRanges(stagingRanges);
+    } },
   ];
 
   async function stop(reason: string): Promise<Response> {
@@ -276,12 +528,5 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     return stop("complete_unrecorded");
   }
 
-  const counts: CommitCounts = {
-    events: plan.events.create.length,
-    vendorsCreated: plan.vendors.create.length,
-    vendorsUpdated: plan.vendors.update.length,
-    records: plan.records.create.length,
-    staging: plan.staging.append.length,
-  };
-  return json({ ok: true, counts }, 200);
+  return json({ ok: true, summary: built.summary }, 200);
 }

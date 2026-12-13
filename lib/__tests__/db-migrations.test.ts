@@ -153,3 +153,21 @@ describe("寄信四張表", () => {
     assert.deepEqual(dropped.sort(), created.sort());
   });
 });
+
+describe("匯入批次種類（011，D-041）", () => {
+  it("kind 預設 upload、只能是 upload／staging；欄位對應是 JSON 陣列，可為空", async () => {
+    const sql = (await migrationSql(migrations["2026-12-13-011-import-batch-kind"], "up")).join("\n");
+    assert.match(sql, /add column "kind" text default 'upload' not null/);
+    assert.match(sql, /add column "column_mapping" jsonb/);
+    assert.match(sql, /kind in \('upload', 'staging'\)/);
+    assert.match(sql, /jsonb_typeof\(column_mapping\) = 'array'/);
+    assert.match(sql, /import_batch_kind_fixed/);
+  });
+
+  it("down 拿掉兩個欄位和 trigger", async () => {
+    const sql = (await migrationSql(migrations["2026-12-13-011-import-batch-kind"], "down")).join("\n");
+    assert.match(sql, /drop trigger import_batch_kind_fixed/);
+    assert.match(sql, /drop column "column_mapping"/);
+    assert.match(sql, /drop column "kind"/);
+  });
+});
