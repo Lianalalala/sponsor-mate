@@ -293,7 +293,7 @@ describe("匯入舊資料：照計畫寫入", () => {
   it("試算表讀不到：不登記批次；紀錄只有代碼", async () => {
     const client: ImportWriteClient = {
       readValues: async () => {
-        throw new SheetsError("request_failed", "not_attempted", 503);
+        throw new SheetsError("request_failed", "not_attempted", 503, "backendError");
       },
       appendRows: async () => assert.fail("不應寫入"),
       updateRanges: async () => assert.fail("不應寫入"),
@@ -303,6 +303,8 @@ describe("匯入舊資料：照計畫寫入", () => {
     assert.equal(res.code, "sheet_unreadable");
     assert.deepEqual(log, []);
     assert.ok(!JSON.stringify(logs).includes("全家"));
+    assert.deepEqual(logs.at(-1), ["import commit: 讀取社團試算表失敗",
+      { code: "request_failed", status: 503, reason: "backendError" }]);
   });
 
   it("兩請求交錯：A 先讀、B 保留並完成、A 才保留；A 不使用 B 已占用的 ID", { timeout: 3000 }, async () => {

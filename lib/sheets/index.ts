@@ -3,7 +3,7 @@ import "server-only";
 import { createSheetsTransport, type SheetsConnection } from "./transport.ts";
 import { createClubSpreadsheet as createSpreadsheetRequest } from "./create-spreadsheet.ts";
 
-export { SheetsError } from "./transport.ts";
+export { describeSheetsError, SheetsError } from "./transport.ts";
 export type { SheetCell, SheetsConnection } from "./transport.ts";
 export { assertStagingHeaders } from "./staging-schema.ts";
 export { readStagingRows, StagingColumnCountError } from "./staging-read.ts";
