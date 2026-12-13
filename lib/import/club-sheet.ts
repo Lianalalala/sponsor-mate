@@ -6,7 +6,7 @@ import { getClubTokenProvider } from "../club-connect/deps.ts";
 import { retryOnExpiredToken } from "../club-connect/fresh-token.ts";
 import type { CurrentUser } from "../current-member.ts";
 import { getDb } from "../db/index.ts";
-import { createSheetsClient, SheetsError } from "../sheets/index.ts";
+import { createSheetsClient, describeSheetsError, SheetsError } from "../sheets/index.ts";
 import { ExistingSheetError, readExistingSheets, type ExistingSheetData } from "../sheets/existing-read.ts";
 
 export type ClubSheetsClient = ReturnType<typeof createSheetsClient>;
@@ -47,7 +47,7 @@ export async function loadExisting(client: ClubSheetsClient): Promise<ExistingLo
     if (error instanceof SheetsError && error.code === "authorization") {
       return { status: "error", message: "社團 Google 帳號的授權無法使用，請聯絡專案開發者。" };
     }
-    console.error("import: 讀取社團試算表失敗", error instanceof SheetsError ? error.code : "unknown");
+    console.error("import: 讀取社團試算表失敗", describeSheetsError(error));
     return { status: "error", message: "暫時讀不到社團資料庫，請稍後重新整理。" };
   }
 }

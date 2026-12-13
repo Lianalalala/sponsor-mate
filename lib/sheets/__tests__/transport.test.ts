@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createSheetsTransport, SheetsError, type SheetCell } from "../transport.ts";
+import { createSheetsTransport, describeSheetsError, SheetsError, type SheetCell } from "../transport.ts";
 import { STAGING_COLUMNS } from "../../washing/staging.ts";
 
 // 只有離線 placeholder；不使用真實 OAuth 憑證或真實試算表 ID。
@@ -199,5 +199,72 @@ describe("Sheets 覆寫指定儲存格（updateRanges，完全離線）", () => 
       [{ range: "'1. 廠商'!A1", values: [[{}]] }]]) {
       await assert.rejects(sheets.updateRanges(bad as never), isSheetsError("invalid_input", "not_attempted"));
     }
+  });
+});
+
+describe("Sheets 錯誤的 status／reason（給 log 用，完全離線）", () => {
+  const googleError = (status: number, error: Record<string, unknown>) => async () => json({ error }, status);
+
+  it("保留 Google 回的 HTTP status 與 errors[0].reason，不保留 message", async () => {
+    const sheets = client(googleError(429, {
+      code: 429, status: "RESOURCE_EXHAUSTED", message: "private detail 全家",
+      errors: [{ reason: "rateLimitExceeded", message: "private detail" }],
+    }));
+    await assert.rejects(sheets.readValues(range), (error: unknown) => {
+      isSheetsError("request_failed", "not_attempted", 429)(error);
+      assert.ok(error instanceof SheetsError);
+      assert.equal(error.reason, "rateLimitExceeded");
+      assert.deepEqual(describeSheetsError(error), { code: "request_failed", status: 429, reason: "rateLimitExceeded" });
+      assert.equal(JSON.stringify(describeSheetsError(error)).includes("private"), false);
+      assert.equal(error.message.includes("private"), false);
+      return true;
+    });
+  });
+
+  it("沒有 errors 時改用 details 的 reason，再沒有就用 error.status", async () => {
+    await assert.rejects(client(googleError(403, {
+      status: "PERMISSION_DENIED", details: [{ "@type": "x" }, { reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }],
+    })).readValues(range), (error: unknown) =>
+      error instanceof SheetsError && error.code === "authorization" && error.reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT");
+    await assert.rejects(client(googleError(404, { status: "NOT_FOUND", message: "x" })).readValues(range),
+      (error: unknown) => error instanceof SheetsError && error.status === 404 && error.reason === "NOT_FOUND");
+  });
+
+  it("回應不是 JSON、或 reason 不像代號（中文、空白、網址、過長）：reason 留空", async () => {
+    const bodies = [
+      async () => new Response("<html>private</html>", { status: 500 }),
+      googleError(500, { errors: [{ reason: "儲存格 全家" }] }),
+      googleError(500, { errors: [{ reason: "has space" }] }),
+      googleError(500, { status: "https://example.invalid/x" }),
+      googleError(500, { status: "A".repeat(65) }),
+    ];
+    for (const fetcher of bodies) {
+      await assert.rejects(client(fetcher).readValues(range), (error: unknown) => {
+        isSheetsError("request_failed", "not_attempted", 500)(error);
+        assert.equal((error as SheetsError).reason, undefined);
+        return true;
+      });
+    }
+  });
+
+  it("fetch 例外只留 name（AbortError、TimeoutError、TypeError），不留訊息或原始例外", async () => {
+    for (const thrown of [new DOMException("private detail", "AbortError"),
+      new DOMException("private detail", "TimeoutError"), new TypeError("private detail")]) {
+      await assert.rejects(client(async () => { throw thrown; }).readValues(range), (error: unknown) => {
+        isSheetsError("request_failed", "not_attempted")(error);
+        assert.ok(error instanceof SheetsError);
+        assert.equal(error.reason, thrown.name);
+        assert.equal(error.cause, undefined);
+        assert.equal(JSON.stringify(describeSheetsError(error)).includes("private"), false);
+        return true;
+      });
+    }
+    // 丟出的不是 Error（例如字串）：不留任何東西
+    await assert.rejects(client(async () => { throw "private detail"; }).readValues(range),
+      (error: unknown) => error instanceof SheetsError && error.reason === undefined);
+  });
+
+  it("不是 SheetsError 的錯誤：摘要只有 unknown", () => {
+    assert.deepEqual(describeSheetsError(new Error("private detail")), { code: "unknown" });
   });
 });

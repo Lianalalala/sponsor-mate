@@ -16,6 +16,8 @@ interface NavItem {
   href: string;
   label: string;
   icon: ReactNode;
+  /** false＝不背景預載（Next.js 預設會預載看得到的連結） */
+  prefetch?: false;
 }
 interface NavSection {
   /** 沒有標題的是最上面那一組 */
@@ -67,7 +69,8 @@ const NAV: Record<MemberRole, NavSection[]> = {
     {
       title: "管理",
       items: [
-        { href: "/import", label: "匯入舊資料", icon: ICONS.import },
+        // 不預載：/import 一載入就會讀社團試算表，背景預載被中斷時會在 log 留下假的「讀取失敗」
+        { href: "/import", label: "匯入舊資料", icon: ICONS.import, prefetch: false },
         { href: "/members", label: "成員與權限", icon: ICONS.members },
         { href: "/settings", label: "設定", icon: ICONS.settings },
       ],
@@ -134,6 +137,7 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
                   <li key={item.href} className="contents md:block">
                     <Link
                       href={item.href}
+                      prefetch={item.prefetch}
                       aria-current={active ? "page" : undefined}
                       className={`flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 text-[14px] ${
                         active ? "bg-rose-soft font-medium text-rose-strong" : "text-ink hover:bg-[#F7EDE2]"

@@ -14,7 +14,7 @@ import type { CurrentUser } from "../current-member.ts";
 import type { ImportBatchStep } from "../db/index.ts";
 import { ExistingSheetError, readExistingSheets, type ExistingReadClient } from "../sheets/existing-read.ts";
 import { SHEET_NAMES } from "../sheets/schema.ts";
-import { SheetsError, type SheetCell } from "../sheets/transport.ts";
+import { describeSheetsError, SheetsError, type SheetCell } from "../sheets/transport.ts";
 import type { WashedRow } from "../washing/pipeline.ts";
 import {
   EVENT_COLUMNS,
@@ -150,7 +150,7 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     existing = await readExistingSheets(client);
   } catch (error) {
     if (error instanceof ExistingSheetError) return fail(409, "sheet_unreadable", error.message);
-    console.error("import commit: 讀取社團試算表失敗", error instanceof SheetsError ? error.code : "unknown");
+    console.error("import commit: 讀取社團試算表失敗", describeSheetsError(error));
     return fail(502, "sheet_unreadable", "暫時讀不到社團資料庫，這批還沒有寫入，請稍後再試。");
   }
   const createdAt = deps.now().toISOString();

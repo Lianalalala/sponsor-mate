@@ -13,11 +13,18 @@ export class SheetsError extends Error {
   readonly code: SheetsErrorCode;
   readonly writeOutcome: "not_attempted" | "rejected" | "unknown";
   readonly status?: number;
+  /**
+   * 失敗原因的短代號，只給 log 用：HTTP 錯誤是 Google 回的 reason（例如 rateLimitExceeded、
+   * PERMISSION_DENIED）；fetch 例外是例外的 name（例如 AbortError、TimeoutError、TypeError）。
+   * 只收英數字、底線、點，不收任何說明文字。
+   */
+  readonly reason?: string;
 
   constructor(
     code: SheetsErrorCode,
     writeOutcome: "not_attempted" | "rejected" | "unknown",
     status?: number,
+    reason?: string,
   ) {
     // 不保留 Google 回應、原始例外、token 或儲存格內容。
     super(`Sheets 操作失敗（${code}）；寫入狀態：${writeOutcome}`);
@@ -25,7 +32,38 @@ export class SheetsError extends Error {
     this.code = code;
     this.writeOutcome = writeOutcome;
     this.status = status;
+    this.reason = safeReason(reason);
   }
+}
+
+/** 只接受像代號的字串；其他（含中文、空白、網址、過長）一律丟掉，避免把回應內容帶進 log */
+function safeReason(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(value) ? value : undefined;
+}
+
+/**
+ * 從 Google 的錯誤回應只挑出 reason 代號。格式：
+ * { error: { status: "PERMISSION_DENIED", errors: [{ reason }], details: [{ reason }] } }
+ * 依序取 errors[0].reason → details 裡第一個 reason → error.status。
+ */
+async function googleReason(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    const error = isRecord(body) ? body.error : undefined;
+    if (!isRecord(error)) return undefined;
+    const fromList = (list: unknown) => Array.isArray(list)
+      ? list.map((item) => isRecord(item) ? safeReason(item.reason) : undefined).find(Boolean)
+      : undefined;
+    return fromList(error.errors) ?? fromList(error.details) ?? safeReason(error.status);
+  } catch {
+    return undefined;
+  }
+}
+
+/** 給 log 用的錯誤摘要：只有 code、status、reason，不含 token、回應內容或儲存格內容 */
+export function describeSheetsError(error: unknown) {
+  if (!(error instanceof SheetsError)) return { code: "unknown" };
+  return { code: error.code, status: error.status, reason: error.reason };
 }
 
 export interface SheetsConnection {
@@ -100,9 +138,11 @@ export function createSheetsTransport(connection: SheetsConnection, fetcher: typ
         redirect: "error",
         signal: AbortSignal.timeout(30_000),
       });
-    } catch {
+    } catch (error) {
       // 超時／斷線可能發生在 Google 已完成寫入之後，不能直接重送。
-      throw new SheetsError("request_failed", writing ? "unknown" : "not_attempted");
+      // 只留例外的 name（例如 AbortError），不留訊息或原始例外。
+      throw new SheetsError("request_failed", writing ? "unknown" : "not_attempted", undefined,
+        error instanceof Error ? error.name : undefined);
     }
 
     if (!response.ok) {
@@ -112,6 +152,7 @@ export function createSheetsTransport(connection: SheetsConnection, fetcher: typ
         response.status === 401 || response.status === 403 ? "authorization" : "request_failed",
         outcome,
         response.status,
+        await googleReason(response),
       );
     }
 
