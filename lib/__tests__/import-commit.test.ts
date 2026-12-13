@@ -56,8 +56,9 @@ const keyOf = (range: string) =>
 
 function fakeSheet(tables: Tables, failAt?: { sheet: keyof Tables | "update"; outcome: SheetsError["writeOutcome"] }) {
   const writes: string[] = [];
+  const reads: string[] = [];
   const client: ImportWriteClient = {
-    readValues: async (range) => tables[keyOf(range)].map((row) => [...row]),
+    readValues: async (range) => { reads.push(keyOf(range)); return tables[keyOf(range)].map((row) => [...row]); },
     appendRows: async (range, newRows) => {
       const key = keyOf(range);
       if (failAt?.sheet === key) throw new SheetsError("request_failed", failAt.outcome);
@@ -73,16 +74,19 @@ function fakeSheet(tables: Tables, failAt?: { sheet: keyof Tables | "update"; ou
       }
     },
   };
-  return { client, writes };
+  return { client, writes, reads };
 }
 
 // ---------- 假的批次紀錄 ----------
 
-function fakeStore(reserveResult?: BatchReservation, options: { failAdvance?: ImportBatchStep } = {}) {
+function fakeStore(reserveResult?: BatchReservation, options: {
+  failAdvance?: ImportBatchStep; afterReserve?: () => void | Promise<void>; failReview?: boolean;
+} = {}) {
   const log: string[] = [];
   const store: BatchStore = {
     reserve: async (input) => {
       log.push(`reserve ${input.batchId} ${input.rowCount}`);
+      await options.afterReserve?.();
       return reserveResult ?? { status: "reserved", id: "batch-1" };
     },
     advance: async (_id, step) => {
@@ -93,6 +97,7 @@ function fakeStore(reserveResult?: BatchReservation, options: { failAdvance?: Im
       log.push("complete");
     },
     markNeedsReview: async (_id, reason) => {
+      if (options.failReview) throw new Error("private storage error");
       log.push(`review ${reason}`);
     },
   };
@@ -127,12 +132,15 @@ async function result(response: Response) {
 
 let logs: unknown[][] = [];
 const originalError = console.error;
+const originalFetch = globalThis.fetch;
 beforeEach(() => {
+  globalThis.fetch = async () => { throw new Error("No real network allowed in import tests"); };
   logs = [];
   console.error = (...args: unknown[]) => logs.push(args);
 });
 afterEach(() => {
   console.error = originalError;
+  globalThis.fetch = originalFetch;
 });
 
 describe("匯入舊資料：照計畫寫入", () => {
@@ -144,6 +152,7 @@ describe("匯入舊資料：照計畫寫入", () => {
     assert.equal(res.status, 200);
     assert.deepEqual(res.counts, { events: 1, vendorsCreated: 2, vendorsUpdated: 0, records: 2, staging: 2 });
     assert.deepEqual(sheet.writes, ["events", "vendors", "records", "staging"]);
+    assert.deepEqual(sheet.reads, ["vendors", "events", "records", "vendors", "events", "records"]);
     assert.deepEqual(log, [
       `reserve ${BATCH} 2`,
       "advance events", "advance vendors_create", "advance vendors_update", "advance records", "advance staging",
@@ -294,5 +303,152 @@ describe("匯入舊資料：照計畫寫入", () => {
     assert.equal(res.code, "sheet_unreadable");
     assert.deepEqual(log, []);
     assert.ok(!JSON.stringify(logs).includes("全家"));
+  });
+
+  it("兩請求交錯：A 先讀、B 保留並完成、A 才保留；A 不使用 B 已占用的 ID", { timeout: 3000 }, async () => {
+    const tables = emptyTables();
+    const a = fakeSheet(tables);
+    const b = fakeSheet(tables);
+    const order: string[] = [];
+    let signalA!: () => void;
+    let releaseA!: () => void;
+    const aRead = new Promise<void>((resolve) => { signalA = resolve; });
+    const bDone = new Promise<void>((resolve) => { releaseA = resolve; });
+    const aStore = fakeStore(undefined, { afterReserve: async () => {
+      order.push("A initial read done"); signalA(); await bDone;
+      order.push("A reserved after B commit");
+    } });
+    const pendingA = handleImportCommit(post(), deps({ client: a.client, store: aStore.store }));
+    await aRead;
+    // B 是另一個完整請求，經由正式 handler 寫入，不是直接修改 mock 回傳計畫。
+    const bRows = washTable({ headers: ["廠商", "聯絡", "日期", "狀態", "活動", "負責人"],
+      rows: [["另一家廠商", "other@example.invalid", "2025/3/1", "已合作", "2025 迎新", "小明"]] }, mapping).rows;
+    const bChoices = { ...choices, actions: { [bRows[0].rowNumber]: "confirm" } };
+    const completedB = await result(await handleImportCommit(post(body({
+      batchId: "IMP-20261204-153001", rows: bRows, choices: bChoices,
+    })), deps({ client: b.client })));
+    assert.equal(completedB.status, 200);
+    order.push("B committed"); releaseA();
+    const stoppedA = await result(await pendingA);
+    assert.equal(stoppedA.code, "needs_review");
+    assert.deepEqual(order, ["A initial read done", "B committed", "A reserved after B commit"]);
+    assert.deepEqual(a.writes, []);
+    assert.deepEqual(b.writes, ["events", "vendors", "records", "staging"]);
+    assert.equal(aStore.log.at(-1), "review prewrite_plan_changed");
+  });
+
+  for (const key of ["vendors", "events", "records"] as const) {
+    it(`保留期間 ${key} 的 ID 被占用／資料改變：整批零寫入且保留待核對`, async () => {
+      const tables = emptyTables();
+      const sheet = fakeSheet(tables);
+      const { store, log } = fakeStore(undefined, { afterReserve: () => {
+        if (key === "vendors") tables.vendors.push(VENDOR_COLUMNS.map((c) =>
+          c === "廠商ID" ? "V-0001" : c === "廠商名稱" ? "全家" : ""));
+        if (key === "events") tables.events.push(EVENT_COLUMNS.map((c) =>
+          c === "活動ID" ? "E-0001" : c === "活動名稱" ? "另一個活動" : ""));
+        if (key === "records") tables.records.push(RECORD_COLUMNS.map((c) =>
+          c === "往來ID" ? "R-0001" : c === "廠商ID" ? "V-0001" : c === "活動ID" ? "E-0001" : ""));
+      } });
+      const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
+      assert.equal(res.code, "needs_review");
+      assert.deepEqual(sheet.writes, []);
+      assert.equal(log.at(-1), "review prewrite_plan_changed");
+      assert.ok(!log.includes("complete"));
+    });
+  }
+
+  it("更新目標保留後由第 3 列移到第 4 列：不覆寫原第 3 列", async () => {
+    const tables = emptyTables();
+    tables.vendors.push(VENDOR_COLUMNS.map((c) => ({ 廠商ID: "V-0007", 廠商名稱: "全家", Email: "old@example.invalid" } as Record<string, string>)[c] ?? ""));
+    const context = { vendors: [{ id: "V-0007", name: "全家", email: "old@example.invalid", contactMethod: null,
+      contactInfo: "", contactPerson: null, otherChannels: null, stopContact: false }], events: [], records: [],
+      batch: { batchId: BATCH, sourceName: "old.xlsx", createdAt: "", createdBy: "" } };
+    const unit = [...reviewImport(rows, choices, context).units.values()].find((item) => item.candidates.length > 0)!;
+    const matched: ImportChoices = { ...choices, vendorMatch: { [unit.key]: "V-0007" },
+      fieldChoices: { [unit.key]: { Email: "family@example.com" } } };
+    const sheet = fakeSheet(tables);
+    const { store, log } = fakeStore(undefined, { afterReserve: () => { tables.vendors.splice(2, 0, []); } });
+    const res = await result(await handleImportCommit(post(body({ choices: matched })), deps({ client: sheet.client, store })));
+    assert.equal(res.code, "needs_review");
+    assert.deepEqual(sheet.writes, []);
+    assert.deepEqual(tables.vendors[2], []);
+    assert.equal(tables.vendors[3][VENDOR_COLUMNS.indexOf("Email")], "old@example.invalid");
+    assert.equal(log.at(-1), "review prewrite_plan_changed");
+  });
+
+  for (const failure of ["read", "schema", "missing_id", "binding", "unbound", "role", "club", "session", "identity"] as const) {
+    it(`保留後 ${failure} 失敗：零 append／update，不洩漏資料、不釋放保留`, async () => {
+      const tables = emptyTables();
+      const sheet = fakeSheet(tables);
+      let reserved = false;
+      const { store, log } = fakeStore(undefined, { afterReserve: () => {
+        reserved = true;
+        if (failure === "schema") tables.records[0].push("不可信欄位");
+        if (failure === "missing_id") tables.vendors.push(["", "private vendor"]);
+      } });
+      const client: ImportWriteClient = { ...sheet.client, readValues: async (range) => {
+        if (reserved && failure === "read") throw new Error("private google response");
+        return sheet.client.readValues(range);
+      } };
+      const res = await result(await handleImportCommit(post(), deps({ store,
+        getUser: async () => !reserved ? LEAD : failure === "session" ? null : {
+          ...LEAD, role: failure === "role" ? "member" : "pr_lead",
+          clubId: failure === "club" ? "another-club" : CLUB, id: failure === "identity" ? "another-user" : LEAD.id,
+        },
+        openSheet: async (user) => {
+          assert.equal(user.clubId, CLUB);
+          if (reserved && failure === "unbound") return { status: "no_spreadsheet" };
+          return { status: "ok", client, spreadsheetId: reserved && failure === "binding" ? "another-sheet" : SHEET };
+        },
+      })));
+      assert.equal(res.code, "needs_review");
+      assert.deepEqual(sheet.writes, []);
+      assert.ok(log.at(-1)?.startsWith("review prewrite_"));
+      assert.ok(!JSON.stringify([res, logs]).includes("private"));
+    });
+  }
+
+  it("保留後重驗的 client 才能寫入；前端 clubId／spreadsheetId 不被採用", async () => {
+    const tables = emptyTables();
+    const first = fakeSheet(tables);
+    const second = fakeSheet(tables);
+    let opened = 0;
+    const d = deps({ openSheet: async (user) => {
+      assert.equal(user.clubId, CLUB);
+      return { status: "ok", spreadsheetId: SHEET, client: ++opened === 1 ? first.client : second.client };
+    } });
+    const res = await result(await handleImportCommit(post(body({ clubId: "attacker-club", spreadsheetId: "attacker-sheet" })), d));
+    assert.equal(res.status, 200);
+    assert.deepEqual(first.writes, []);
+    assert.deepEqual(second.writes, ["events", "vendors", "records", "staging"]);
+  });
+
+  it("重驗失敗且 needs_review 保存失敗：仍零寫入、不假裝完成或解除批次", async () => {
+    const tables = emptyTables();
+    const sheet = fakeSheet(tables);
+    const { store, log } = fakeStore(undefined, { afterReserve: () => { tables.vendors.push(["V-0001", "changed"]); }, failReview: true });
+    const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
+    assert.equal(res.code, "needs_review");
+    assert.deepEqual(sheet.writes, []);
+    assert.equal(log.length, 1);
+  });
+
+  it("寫入結果 unknown 後，第二請求被持久化待核對擋住，不再次 append", async () => {
+    const sheet = fakeSheet(emptyTables());
+    let state: "open" | "in_progress" | "needs_review" = "open";
+    let attempts = 0;
+    const store: BatchStore = { reserve: async () => {
+      if (state !== "open") return { status: "busy", batchId: BATCH, batchStatus: state };
+      state = "in_progress"; return { status: "reserved", id: "offline-batch" };
+    }, advance: async () => {}, complete: async () => assert.fail("不能完成 unknown"),
+    markNeedsReview: async () => { state = "needs_review"; } };
+    const client: ImportWriteClient = { ...sheet.client, appendRows: async () => {
+      attempts++; throw new SheetsError("request_failed", "unknown");
+    } };
+    const d = deps({ client, store });
+    assert.equal((await result(await handleImportCommit(post(), d))).code, "needs_review");
+    assert.equal((await result(await handleImportCommit(post(), d))).code, "needs_review");
+    assert.equal(state, "needs_review");
+    assert.equal(attempts, 1);
   });
 });

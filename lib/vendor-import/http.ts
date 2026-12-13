@@ -13,7 +13,7 @@ import { SHEET_NAMES } from "../sheets/schema.ts";
 import { SheetsError } from "../sheets/transport.ts";
 import { pickSheet, readUpload, UserFacingError } from "../washing/http.ts";
 import { VENDOR_COLUMNS } from "../washing/write-plan.ts";
-import type { ImportAccess } from "../current-member.ts";
+import { checkImportAccess, type ImportAccess } from "../current-member.ts";
 import { guessMapping, IMPORT_FIELDS, planVendorImport, validateMapping } from "./plan.ts";
 
 type Access = Extract<ImportAccess, { allowed: true }>;
@@ -51,7 +51,7 @@ export async function commitVendorFile(request: Request, access: Access): Promis
   if (!config) throw new UserFacingError("匯入功能還沒設定好，請聯絡專案開發者。", 503);
   if (!isSameOrigin(request, config.baseUrl)) throw new UserFacingError("這次的請求無效，請重新整理頁面再試。", 403);
   const { user } = access;
-  if (!user.clubId) throw new UserFacingError("只有公關長可以匯入", 403);
+  if (user.role !== "pr_lead" || !user.clubId) throw new UserFacingError("只有公關長可以匯入", 403);
 
   const upload = await readUpload(request);
   const { sheet } = pickSheet(upload);
@@ -67,7 +67,8 @@ export async function commitVendorFile(request: Request, access: Access): Promis
   if (opened.status !== "ok") {
     throw new UserFacingError(opened.status === "no_spreadsheet" ? "還沒有社團資料庫，請先建立。" : "匯入功能還沒設定好，請聯絡專案開發者。", 409);
   }
-  const { client, spreadsheetId } = opened;
+  const { spreadsheetId } = opened;
+  let client = opened.client;
 
   let existing;
   try {
@@ -83,11 +84,12 @@ export async function commitVendorFile(request: Request, access: Access): Promis
 
   const now = new Date();
   const batchId = taipeiBatchId(now);
-  const result = planVendorImport(sheet.table, mapping, existing.vendors, {
+  const context = {
     batchId,
     createdAt: now.toISOString(),
     createdBy: user.email,
-  });
+  };
+  let result = planVendorImport(sheet.table, mapping, existing.vendors, context);
   const sample = result.create.slice(0, PREVIEW_ROWS).map((row) => ({
     name: row.廠商名稱,
     method: row.主要聯絡方式,
@@ -113,6 +115,33 @@ export async function commitVendorFile(request: Request, access: Access): Promis
     );
   }
   const id = reservation.id;
+  async function stopBeforeWrite(reason: string): Promise<Response> {
+    // 現有 Store 沒有安全取消接口；不得自行解除保留或讓舊請求重送。
+    await store.markNeedsReview(id, reason).catch(() => {});
+    return Response.json({ ok: false, code: "needs_review", message: "批次保留後的資料或權限無法確認，這批尚未寫入。請勿重送，請聯絡專案開發者核對保留批次。" },
+      { status: 409, headers: { "Cache-Control": "no-store" } });
+  }
+  try {
+    const current = await checkImportAccess(request.headers);
+    if (!current.allowed || current.user.id !== user.id || current.user.email !== user.email ||
+      current.user.role !== "pr_lead" || current.user.clubId !== user.clubId) {
+      return stopBeforeWrite("prewrite_access_changed");
+    }
+    const freshSheet = await openClubSheet({ ...current.user, clubId: user.clubId });
+    if (freshSheet.status !== "ok" || freshSheet.spreadsheetId !== spreadsheetId) {
+      return stopBeforeWrite("prewrite_binding_changed");
+    }
+    const fresh = await readExistingSheets(freshSheet.client);
+    const freshPlan = planVendorImport(sheet.table, mapping, fresh.vendors, context);
+    if (JSON.stringify(fresh) !== JSON.stringify(existing) || JSON.stringify(freshPlan) !== JSON.stringify(result)) {
+      return stopBeforeWrite("prewrite_plan_changed");
+    }
+    result = freshPlan;
+    client = freshSheet.client;
+  } catch {
+    return stopBeforeWrite("prewrite_revalidation_failed");
+  }
+  // 僅使用重驗後的計畫；此檢查無法原子阻擋之後的外部人工編輯。
   try {
     await client.appendRows(`'${SHEET_NAMES.vendors}'`, result.create.map((row) => VENDOR_COLUMNS.map((c) => row[c])));
   } catch (error) {
