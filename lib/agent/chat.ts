@@ -15,6 +15,7 @@ import { sendStatusByDraft } from "../mail-send-store/status.ts";
 import { DAILY_SEND_LIMIT } from "../rules/daily-limit.ts";
 import { toTaipeiDate } from "../rules/time.ts";
 import { previewVendor, previewVendorUpdate, type VendorPatch, type VendorPreview } from "../vendors/add.ts";
+import { createEventCardFor, type CreateEventCard } from "./create-event-card.ts";
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -47,6 +48,8 @@ export interface AgentReply {
   vendors: VendorPreview[];
   /** 修改廠商確認卡：列出改前→改後，公關長按「確認修改」才會寫進① */
   vendorUpdates: VendorUpdateCard[];
+  /** 建立活動卡片：公關長在卡片上傳企劃書、按「建立活動」才會寫進活動紀錄（Agent 自己不能建立） */
+  createEvent: CreateEventCard | null;
 }
 export interface VendorUpdateCard {
   id: string;
@@ -74,6 +77,7 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
   const cardIds = new Map<string, string>();
   const vendorCards: VendorPreview[] = [];
   const updateCards: VendorUpdateCard[] = [];
+  let createEventCard: CreateEventCard | null = null;
   let eventNames: Map<string, string> | null = null;
 
   async function events() {
@@ -90,13 +94,33 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
     list_events: tool({
       description: "列出社團這學期的活動（不含歷史活動）：活動ID、名稱、日期、狀態、企劃書版本。",
       inputSchema: jsonSchema<Record<string, never>>({ type: "object", properties: {}, additionalProperties: false }),
-      execute: async () => (await events()).map((e) => ({
-        id: e.id, name: e.name, date: e.date, status: e.status, deadline: e.deadline || null, proposalVersion: e.proposalVersion || null,
-      })),
+      execute: async () => {
+        const rows = await events();
+        // 「沒有活動」只看這個工具的結果：0 筆才出建立活動卡片（D-039）
+        const card = createEventCardFor("no_events", rows);
+        if (card) {
+          createEventCard = card;
+          return { events: [], note: "目前沒有任何活動，已在回答下方顯示建立活動卡片" };
+        }
+        return {
+          events: rows.map((e) => ({
+            id: e.id, name: e.name, date: e.date, status: e.status, deadline: e.deadline || null, proposalVersion: e.proposalVersion || null,
+          })),
+        };
+      },
+    }),
+
+    show_create_event_card: tool({
+      description: "使用者說要建立（新增）活動時使用：在回答下方顯示一張建立活動卡片，讓使用者上傳企劃書、確認欄位後自己按「建立活動」。這個工具不會建立活動、不會寫入任何資料，也不用填活動內容。",
+      inputSchema: jsonSchema<Record<string, never>>({ type: "object", properties: {}, additionalProperties: false }),
+      execute: async () => {
+        createEventCard ??= createEventCardFor("requested", []);
+        return { status: "已顯示建立活動卡片，等使用者上傳企劃書並按「建立活動」" };
+      },
     }),
 
     list_vendors: tool({
-      description: "查社團的廠商（①廠商表）：廠商ID、名稱、有沒有 Email、是否要求停止聯絡。可用關鍵字篩選名稱。",
+      description: "查社團的廠商（廠商名單）：廠商ID、名稱、有沒有 Email、是否要求停止聯絡。可用關鍵字篩選名稱。",
       inputSchema: jsonSchema<{ query?: string }>({
         type: "object", properties: { query: { type: "string", description: "廠商名稱關鍵字，可省略" } }, additionalProperties: false,
       }),
@@ -188,7 +212,7 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
     }),
 
     propose_vendor: tool({
-      description: "使用者要新增廠商時使用。先檢查名稱、Email 和是否跟①既有廠商重複，通過的話在對話裡顯示一張確認卡；要等使用者在卡片上按「確認新增」才會真的寫進①。這個工具本身不會寫入。",
+      description: "使用者要新增廠商時使用。先檢查名稱、Email 和是否跟廠商名單裡既有廠商重複，通過的話在對話裡顯示一張確認卡；要等使用者在卡片上按「確認新增」才會真的寫進廠商名單。這個工具本身不會寫入。",
       inputSchema: jsonSchema<{ name: string; email?: string; phone?: string; contactPerson?: string; industry?: string; note?: string }>({
         type: "object",
         properties: {
@@ -209,7 +233,7 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
     }),
 
     propose_vendor_update: tool({
-      description: "使用者要修改某家廠商的資料時使用（名稱、Email、電話、聯絡窗口、是否停止聯絡、備註）。先檢查會不會跟其他廠商重複，通過的話顯示一張「改前→改後」確認卡；要等使用者按「確認修改」才會寫進①。這個工具本身不會寫入。只填要改的欄位。",
+      description: "使用者要修改某家廠商的資料時使用（名稱、Email、電話、聯絡窗口、是否停止聯絡、備註）。先檢查會不會跟其他廠商重複，通過的話顯示一張「改前→改後」確認卡；要等使用者按「確認修改」才會寫進廠商名單。這個工具本身不會寫入。只填要改的欄位。",
       inputSchema: jsonSchema<{ id: string } & VendorPatch>({
         type: "object",
         properties: {
@@ -257,6 +281,10 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
       "使用者說「幫某活動寫邀約信」但沒指定廠商時：先查廠商和已有草稿，挑還沒寫過、有 Email、沒有要求停止聯絡的廠商，列出來問他要寫哪幾家；他說「全部」時一次最多寫 5 家，並告訴他還剩幾家。",
       "要求停止聯絡的廠商一律不能寫信。沒有 Email 的廠商可以寫草稿，但要提醒不能用系統寄出。",
       "使用者要新增廠商時用 propose_vendor；要修改廠商資料時用 propose_vendor_update。兩者都只會顯示確認卡，要使用者在卡片上按確認才寫入，所以不要說已經新增或修改完成。有相似名稱的既有廠商時要提醒。",
+      "需要活動的事（例如寫邀約信、列活動）先用 list_events 查；工具回說沒有任何活動時，回答「目前還沒有任何活動，先建立一個活動吧！」，卡片會自動顯示在你的回答下方。沒呼叫 list_events 就不能說沒有活動。",
+      "使用者說要建立活動時用 show_create_event_card。你不能自己建立活動，也不要問活動名稱、日期，卡片上會讓他上傳企劃書、確認欄位。不要說活動已經建立。",
+      "收到「我剛在卡片上建立好活動」的訊息時：先用 list_events 確認，再直接接著做他原本的要求（例如寫邀約信就直接寫、出信件卡片），不要再問一次；原本的要求只是建立活動時，回覆活動已建立並建議下一步（例如寫邀約信）。",
+      "回答裡不要出現 ①②③④⑤ 這類資料表編號，改說廠商名單、活動紀錄、往來紀錄、寄信紀錄、舊資料封存區。",
       "不要用任何 Markdown 語法（包括 **粗體**、# 標題、表格）；需要列點時用「・」開頭的短句。",
     ].join("\n"),
     messages,
@@ -280,5 +308,5 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
   }
 
   const text = result.text.replace(/\*\*(.+?)\*\*/gu, "$1").trim();
-  return { text: text || "我沒有找到可以回答的內容，可以換個說法再問一次嗎？", links: [...links.values()], drafts, vendors: vendorCards, vendorUpdates: updateCards };
+  return { text: text || "我沒有找到可以回答的內容，可以換個說法再問一次嗎？", links: [...links.values()], drafts, vendors: vendorCards, vendorUpdates: updateCards, createEvent: createEventCard };
 }

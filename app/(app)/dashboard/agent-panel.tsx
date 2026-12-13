@@ -3,6 +3,9 @@
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 
+import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
+import { resumeMessage } from "@/lib/agent/create-event-card";
+
 // 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁）。對話只存在這個頁面，重新整理就清空。
 
 interface DraftCardData {
@@ -36,6 +39,12 @@ interface Turn {
   drafts?: DraftCardData[];
   vendors?: VendorProposal[];
   vendorUpdates?: VendorUpdateProposal[];
+  /** 建立活動卡片（沒有活動、或使用者要建立活動時出現） */
+  createEvent?: { reason: "no_events" | "requested" } | null;
+  /** 觸發這張卡片的使用者訊息：建立成功後帶給 Agent，讓它接著做（對話不存資料庫，D-038） */
+  resumeFor?: string;
+  /** 建立活動後自動送出的接續訊息：畫面上只顯示成小字 */
+  note?: string;
 }
 interface VendorUpdateProposal {
   id: string;
@@ -67,10 +76,10 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns, busy]);
 
-  async function send(text: string) {
+  async function send(text: string, note?: string) {
     const content = text.trim();
     if (!content || busy) return;
-    const next: Turn[] = [...turns, { role: "user", content }];
+    const next: Turn[] = [...turns, { role: "user", content, note }];
     setTurns(next);
     setDraft("");
     setError("");
@@ -83,7 +92,12 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Agent 暫時沒辦法回答，請稍後再試。");
-      setTurns([...next, { role: "assistant", content: data.text, links: data.links, drafts: data.drafts, vendors: data.vendors, vendorUpdates: data.vendorUpdates }]);
+      setTurns([...next, {
+        role: "assistant", content: data.text, links: data.links, drafts: data.drafts, vendors: data.vendors, vendorUpdates: data.vendorUpdates,
+        createEvent: data.createEvent ?? null,
+        // 接續訊息不再當成「原本的要求」，避免建立第二個活動後又重複一次
+        resumeFor: note ? "" : content,
+      }]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -101,11 +115,18 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
         <ol className="flex-1 space-y-5 pb-6">
           {turns.map((turn, i) => (
             <li key={i} className={turn.role === "user" ? "flex justify-end" : ""}>
-              {turn.role === "user" ? (
+              {turn.role === "user" && turn.note ? (
+                <p className="w-full text-center text-xs text-ink-faint">{turn.note}</p>
+              ) : turn.role === "user" ? (
                 <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-rose-soft px-4 py-2.5 text-ink">{turn.content}</p>
               ) : (
                 <div className="space-y-3">
                   <p className="whitespace-pre-wrap leading-relaxed text-ink">{turn.content}</p>
+                  {turn.createEvent && (
+                    <CreateEventCard
+                      onCreated={(event: CreatedEvent) => void send(resumeMessage(event, turn.resumeFor ?? ""), `已建立活動「${event.name}」`)}
+                    />
+                  )}
                   {turn.vendorUpdates && turn.vendorUpdates.length > 0 && (
                     <ul className="space-y-3">{turn.vendorUpdates.map((u) => <VendorUpdateCard key={u.id} update={u} />)}</ul>
                   )}
@@ -351,7 +372,7 @@ function VendorCard({ vendor }: { vendor: VendorProposal }) {
       </dl>
       {vendor.similar.length > 0 && (
         <p className="mx-4 mb-3 rounded-lg bg-[#FFF3D6] px-3 py-2 text-sm text-[#8A5A00]">
-          ①裡有名稱相似的廠商：{vendor.similar.map((s) => `${s.name}（${s.id}）`).join("、")}。確定不是同一家再新增。
+          廠商名單裡有名稱相似的廠商：{vendor.similar.map((s) => `${s.name}（${s.id}）`).join("、")}。確定不是同一家再新增。
         </p>
       )}
       {error && <p role="alert" className="mx-4 mb-3 rounded-lg bg-[#FBECEA] px-3 py-2 text-sm">{error}</p>}

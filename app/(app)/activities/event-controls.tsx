@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { missingRequired, proposalSizeError } from "@/lib/events/form-check";
+
 const STATUSES = ["籌備中", "招商中", "招商結束", "活動結束"] as const;
 const input = "mt-1 block w-full rounded-lg border border-line-strong bg-field px-3 py-2 placeholder:text-ink-faint focus:border-rose focus:outline-none";
 
@@ -71,6 +73,8 @@ export function CreateEventForm() {
     setValues({ ...values, [key]: e.target.value });
 
   async function readProposal(next: File) {
+    const tooLarge = proposalSizeError(next.size);
+    if (tooLarge) return setError(tooLarge);
     setFile(next);
     setError("");
     setDone(null);
@@ -140,7 +144,7 @@ export function CreateEventForm() {
             }}
           />
         </label>
-        {!file && <p className="mt-2 text-xs text-ink-muted">PDF，最大 10 MB。AI 會讀企劃書，整理好活動資料，你只要確認。</p>}
+        {!file && <p className="mt-2 text-xs text-ink-muted">PDF，最大 4 MB。AI 會讀企劃書，整理好活動資料，你只要確認。</p>}
       </div>
 
       {found && (
@@ -175,7 +179,7 @@ export function CreateEventForm() {
               {values.needs && <p className="mt-2 whitespace-pre-wrap"><span className="text-ink-muted">合作需求：</span>{values.needs}</p>}
             </details>
           )}
-          <button type="button" onClick={() => void create()} disabled={busy !== ""} className="rounded-lg bg-rose-strong px-5 py-2.5 font-medium text-white hover:bg-rose-hover disabled:opacity-60">
+          <button type="button" onClick={() => void create()} disabled={busy !== "" || missingRequired(values).length > 0} className="rounded-lg bg-rose-strong px-5 py-2.5 font-medium text-white hover:bg-rose-hover disabled:opacity-60">
             {busy === "create" ? "建立中…" : "建立活動"}
           </button>
         </>
@@ -214,6 +218,8 @@ export function EditEvent({ event }: { event: EditableEvent }) {
   }
 
   async function readNew(next: File) {
+    const tooLarge = proposalSizeError(next.size);
+    if (tooLarge) return setError(tooLarge);
     setFile(next);
     setError("");
     setBusy("read");
