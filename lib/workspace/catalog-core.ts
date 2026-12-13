@@ -76,7 +76,7 @@ export async function loadWorkspaceCatalog(headers: Headers, deps: WorkspaceCata
     }
     // 不快取跨 request 的資料；讀取期間撤權、換社團或換人時丟棄快照。
     const current = await deps.getCurrentUser(requestHeaders);
-    if (!current || current.role !== user.role || current.clubId !== user.clubId || current.email !== user.email) return { status: "forbidden" };
+    if (!current || current.id !== user.id || current.role !== user.role || current.clubId !== user.clubId || current.email !== user.email) return { status: "forbidden" };
     return { status: "ready", user: current, catalog };
   } catch (error) {
     return { status: error instanceof SheetsConnectionError ? error.status : "unavailable" };

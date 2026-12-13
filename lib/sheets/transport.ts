@@ -51,8 +51,12 @@ export function createSheetsTransport(connection: SheetsConnection, fetcher: typ
     throw new SheetsError("invalid_input", "not_attempted");
   }
 
-  async function request(range: string, rows?: SheetCell[][]): Promise<Record<string, unknown>> {
-    if (typeof range !== "string" || range.trim() === "") {
+  async function request(
+    range: string,
+    rows?: SheetCell[][],
+    batch?: { range: string; values: SheetCell[][] }[],
+  ): Promise<Record<string, unknown>> {
+    if (batch === undefined && (typeof range !== "string" || range.trim() === "")) {
       throw new SheetsError("invalid_input", "not_attempted");
     }
 
@@ -64,11 +68,15 @@ export function createSheetsTransport(connection: SheetsConnection, fetcher: typ
       throw new SheetsError("authorization", "not_attempted");
     }
 
-    const writing = rows !== undefined;
+    const writing = rows !== undefined || batch !== undefined;
     const url = new URL(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}${writing ? ":append" : ""}`,
+      batch !== undefined
+        ? `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`
+        : `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}${writing ? ":append" : ""}`,
     );
-    if (writing) {
+    if (batch !== undefined) {
+      // 參數放在 body；一樣用 RAW，舊資料裡 = 開頭的內容不會變成公式
+    } else if (writing) {
       url.searchParams.set("valueInputOption", "RAW");
       url.searchParams.set("insertDataOption", "INSERT_ROWS");
       url.searchParams.set("includeValuesInResponse", "false");
@@ -84,7 +92,10 @@ export function createSheetsTransport(connection: SheetsConnection, fetcher: typ
           Authorization: `Bearer ${token}`,
           ...(writing ? { "Content-Type": "application/json" } : {}),
         },
-        body: writing ? JSON.stringify({ range, majorDimension: "ROWS", values: rows }) : undefined,
+        body: batch !== undefined
+          ? JSON.stringify({ valueInputOption: "RAW", includeValuesInResponse: false,
+            data: batch.map((item) => ({ range: item.range, majorDimension: "ROWS", values: item.values })) })
+          : writing ? JSON.stringify({ range, majorDimension: "ROWS", values: rows }) : undefined,
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(30_000),
@@ -140,6 +151,31 @@ export function createSheetsTransport(connection: SheetsConnection, fetcher: typ
         throw new SheetsError("invalid_response", "unknown");
       }
       return { updatedRange: updates.updatedRange, updatedRows: snapshot.length };
+    },
+
+    /**
+     * 低階覆寫指定儲存格（RAW，一次請求）。呼叫端須先完成權限、確認、批次去重與併發控制，
+     * 並自行確定每個範圍對到正確的列。
+     */
+    async updateRanges(data: readonly { range: string; values: readonly (readonly SheetCell[])[] }[]) {
+      if (!Array.isArray(data) || data.length === 0 || !Array.from(data).every((item) =>
+        typeof item?.range === "string" && item.range.trim() !== "" && Array.isArray(item.values) &&
+        item.values.length > 0 && Array.from(item.values).every((row) =>
+          Array.isArray(row) && row.length > 0 && Array.from(row).every(isCell)))) {
+        throw new SheetsError("invalid_input", "not_attempted");
+      }
+      // Array.isArray 會把 readonly 陣列收窄成 any[]，這裡明確標回型別
+      const items: readonly { range: string; values: readonly (readonly SheetCell[])[] }[] = data;
+      const snapshot = items.map((item) => ({
+        range: item.range,
+        values: item.values.map((row) => [...row]),
+      }));
+      const cells = snapshot.reduce((sum, item) => sum + item.values.reduce((n, row) => n + row.length, 0), 0);
+      const result = await request("", undefined, snapshot);
+      if (result.spreadsheetId !== spreadsheetId || result.totalUpdatedCells !== cells) {
+        throw new SheetsError("invalid_response", "unknown");
+      }
+      return { updatedCells: cells };
     },
   };
 }

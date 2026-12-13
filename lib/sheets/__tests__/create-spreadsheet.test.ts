@@ -118,7 +118,7 @@ describe("建立社團資料庫試算表（完全離線）", () => {
       const actual = body.requests.flatMap((request) => request.setDataValidation ? [request.setDataValidation] : []);
       const expected: readonly [number, number, readonly string[]][] = [
         [0, 5, CONTACT_METHODS],
-        [1, 8, ["籌備中", "招商中", "已結束", "歷史"]],
+        [1, 8, ["籌備中", "招商中", "招商結束", "活動結束", "歷史"]],
         [2, 6, ["未聯絡", "已寄出・尚未回覆", "已回覆・待處理", "洽談中", "已同意合作", "已拒絕", "待確認"]],
         [2, 7, ["繼續追蹤", "停止追蹤", "停止追蹤（限該活動）", "待確認"]],
         [3, 3, ["寄出", "收到（人工補登）"]],

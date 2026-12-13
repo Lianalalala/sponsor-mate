@@ -14,7 +14,7 @@ const directory = createMemoryDirectory([
 
 async function userFor(email: string, emailVerified = true): Promise<CurrentUser> {
   const membership = await membershipForUser({ email, emailVerified }, directory);
-  return { email, name: "測試", clubId: membership?.clubId ?? null, role: membership?.role ?? null };
+  return { id: `user-${email}`, email, name: "測試", clubId: membership?.clubId ?? null, role: membership?.role ?? null };
 }
 
 const LEAD = await userFor("lead@example.com");

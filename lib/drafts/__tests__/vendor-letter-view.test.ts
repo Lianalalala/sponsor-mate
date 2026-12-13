@@ -27,10 +27,10 @@ function component(path: string, modules: Record<string, unknown>) {
   }, compiled, compiled.exports);
   return compiled.exports;
 }
-const Editor = component("../../../app/workspace/compose/letter-editor.tsx", { "../../../lib/drafts/vendor-letter-copy": copy });
-const Notice = component("../../../app/workspace/catalog-notice.tsx", {});
+const Editor = component("../../../app/(app)/workspace/compose/letter-editor.tsx", { "../../../../lib/drafts/vendor-letter-copy": copy });
+const Notice = component("../../../app/(app)/workspace/catalog-notice.tsx", {});
 function source(): Extract<catalogCore.CatalogResult, { status: "ready" }> {
-  return { status: "ready", user: { name: "Fixture", email: "member@example.invalid", clubId: "fixture-club", role: "member" },
+  return { status: "ready", user: { id: "user-fixture", name: "Fixture", email: "member@example.invalid", clubId: "fixture-club", role: "member" },
     catalog: {
       vendors: { columns: VENDOR_COLUMNS, rows: [{ id: "V<&1", sheetRow: 3, values: { 廠商名稱: "中文 <script>測試</script> & 公司", 聯絡窗口: "測試窗口", Email: "contact@example.invalid", 廠商主動要求停止聯絡: "否" } }] },
       activities: { columns: EVENT_COLUMNS, rows: [{ id: "E-1", sheetRow: 3, values: { 活動名稱: "成果展", 活動日期: "2026-12-18" } }] },
@@ -39,7 +39,7 @@ function source(): Extract<catalogCore.CatalogResult, { status: "ready" }> {
 }
 async function renderPage(result: catalogCore.CatalogResult, search: Record<string, string | string[]> = { vendor: "V<&1", activity: "E-1" }) {
   let reads = 0;
-  const Page = component("../../../app/workspace/compose/page.tsx", {
+  const Page = component("../../../app/(app)/workspace/compose/page.tsx", {
     "next/headers": { headers: async () => new Headers({ Cookie: "offline-session" }) },
     "next/navigation": { redirect: (path: string) => { throw new Error(`redirect:${path}`); } },
     "@/lib/workspace/catalog": { getWorkspaceCatalog: async (headers: Headers) => {
@@ -89,7 +89,7 @@ describe("實際招商信網頁元件與工作區入口（離線）", () => {
     }
   });
   it("廠商桌面、手機及詳情皆有正確編碼的建立入口；其他工作區不冒出寄信操作", () => {
-    const View = component("../../../app/workspace/catalog-view.tsx", { "../../lib/workspace/catalog-core": catalogCore }).default;
+    const View = component("../../../app/(app)/workspace/catalog-view.tsx", { "../../../lib/workspace/catalog-core": catalogCore }).default;
     const catalog = source().catalog;
     const html = renderToStaticMarkup(createElement(View, { catalog, kind: "vendors", query: "", activity: "", page: 1, selected: catalog.vendors.rows[0] }));
     assert.equal((html.match(/href="\/workspace\/compose\?vendor=V%3C%261"/g) ?? []).length, 3);

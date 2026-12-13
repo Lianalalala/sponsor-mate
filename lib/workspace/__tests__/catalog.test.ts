@@ -8,7 +8,7 @@ import type { SheetCell } from "../../sheets/transport.ts";
 import type { CurrentUser } from "../../current-member.ts";
 
 function harness() {
-  let user: CurrentUser | null = { email: "lead@example.invalid", name: "測試公關長", clubId: "fixture-club", role: "pr_lead" };
+  let user: CurrentUser | null = { id: "fixture-user-lead", email: "lead@example.invalid", name: "測試公關長", clubId: "fixture-club", role: "pr_lead" };
   const tables = new Map<string, SheetCell[][]>();
   for (const sheet of SHEET_DEFINITIONS) tables.set(`'${sheet.title}'`, [[...sheet.columns], sheet.columns.map(() => "fixture note")]);
   function append(title: string, values: Record<string, string>) {
@@ -37,12 +37,12 @@ describe("正式工作台資料讀取（注入既有 Session／SheetsConnection�
     assert.equal(h.counts().reads, 0); assert.equal(h.counts().connections, 0);
   });
   it("未加入社團不能讀取資料", async () => {
-    const h = harness(); h.setUser({ email: "fixture@example.invalid", name: "fixture", role: null, clubId: null });
+    const h = harness(); h.setUser({ id: "fixture-user-none", email: "fixture@example.invalid", name: "fixture", role: null, clubId: null });
     assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "no_club" });
     assert.equal(h.counts().connections, 0);
   });
   it("D-007 已授權組員可經網頁讀取①②③，不依顯示姓名猜測角色", async () => {
-    const h = harness(); h.setUser({ email: "member@example.invalid", name: "測試公關長", role: "member", clubId: "fixture-club" });
+    const h = harness(); h.setUser({ id: "fixture-user-member", email: "member@example.invalid", name: "測試公關長", role: "member", clubId: "fixture-club" });
     const result = await loadWorkspaceCatalog(headers(), h.deps);
     assert.equal(result.status, "ready");
     assert.equal(h.counts().reads, 3); assert.equal(h.counts().connections, 1);
@@ -65,6 +65,15 @@ describe("正式工作台資料讀取（注入既有 Session／SheetsConnection�
       };
       assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "forbidden" });
     }
+  });
+  it("讀取期間 Better Auth user ID 改變，即使 Email 與社團相同也丟棄快照", async () => {
+    const h = harness(); const original = h.deps.getCurrentUser; let calls = 0;
+    h.deps.getCurrentUser = async headers => {
+      const user = await original(headers);
+      return ++calls === 1 ? user : { ...user!, id: "different-auth-user" };
+    };
+    assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "forbidden" });
+    assert.equal(calls, 2);
   });
   for (const status of ["needs_setup", "authorization_required", "database_error", "not_configured"] as const) {
     it(`${status} 不轉成空資料或零筆成功`, async () => {
@@ -142,10 +151,10 @@ describe("正式工作台資料讀取（注入既有 Session／SheetsConnection�
     assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "forbidden" });
   });
   it("未知角色不能取得連線，讀取中登出或換人也不回傳快照", async () => {
-    const h = harness(); h.setUser({ email: "fixture@example.invalid", name: "fixture", role: "owner", clubId: "fixture-club" } as unknown as CurrentUser);
+    const h = harness(); h.setUser({ id: "fixture-user-none", email: "fixture@example.invalid", name: "fixture", role: "owner", clubId: "fixture-club" } as unknown as CurrentUser);
     assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "forbidden" });
     assert.equal(h.counts().connections, 0);
-    for (const next of [null, { email: "other@example.invalid", name: "fixture", role: "pr_lead", clubId: "fixture-club" }] as const) {
+    for (const next of [null, { id: "fixture-user-other", email: "other@example.invalid", name: "fixture", role: "pr_lead", clubId: "fixture-club" }] as const) {
       const h = harness(), original = h.deps.getCurrentUser; let count = 0;
       h.deps.getCurrentUser = async headers => ++count === 1 ? original(headers) : next;
       assert.deepEqual(await loadWorkspaceCatalog(headers(), h.deps), { status: "forbidden" });
@@ -161,7 +170,7 @@ describe("Session → 綁定 → Token Provider → 正式 Sheets Transport → 
   for (const role of ["member", "pr_lead"] as const) {
     it(`${role} 的兩社團並行讀取各自綁定；偽造來源 Header 無效，全程只送 GET`, async () => {
       const fixture = harness(); const observed: string[] = [];
-      const getCurrentUser = async (headers: Headers): Promise<CurrentUser> => ({ email: "fixture@example.invalid", name: "fixture", clubId: headers.get("Cookie") === "session-b" ? "club-b" : "club-a", role });
+      const getCurrentUser = async (headers: Headers): Promise<CurrentUser> => ({ id: "fixture-user", email: "fixture@example.invalid", name: "fixture", clubId: headers.get("Cookie") === "session-b" ? "club-b" : "club-a", role });
       const deps: SheetsConnectionDeps = {
         getCurrentUser,
         async readBinding(clubId) { return { clubId, spreadsheetId: `sheet-${clubId}` }; },

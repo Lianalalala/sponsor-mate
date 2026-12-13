@@ -25,6 +25,10 @@ export interface Database {
     /** 社團 Drive 裡的資料庫試算表；還沒建立前是 null */
     spreadsheet_id: string | null;
     created_at: CreatedAt;
+    /** D-034：開放所有組員自己審核並寄信（預設關） */
+    members_can_send: Generated<boolean>;
+    /** 系統在社團雲端硬碟建的「最強一人公關部」資料夾 */
+    drive_folder_id: string | null;
   };
   club_member: {
     id: Generated<string>;
@@ -51,7 +55,167 @@ export interface Database {
     /** 發現授權失效的時間；null 代表目前有效 */
     revoked_at: Date | null;
   };
+  /** 建表作業紀錄（lib/provisioning/store.ts）；同一社團只能有一筆還沒解除的作業 */
+  spreadsheet_provisioning: {
+    /** 作業編號（operationId） */
+    id: Generated<string>;
+    club_id: string;
+    status: Generated<ProvisioningStatus>;
+    /** Google 給的 ID，可能是半成品；不等於 club.spreadsheet_id */
+    spreadsheet_id: string | null;
+    stage: "create" | "initialize" | "save" | null;
+    review_reason: string | null;
+    requested_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+    completed_at: Date | null;
+    resolution: "bound" | "released" | null;
+    resolution_evidence: ProvisioningEvidence | null;
+    resolution_note: string | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+  };
+  /** 匯入舊資料的批次紀錄（lib/import）；同一社團同時只能有一批寫入中或等核對 */
+  user_profile: {
+    user_id: string;
+    display_name: string;
+    title: string | null;
+    cohort: string | null;
+    onboarding_completed_at: Date | null;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+  };
+  /** 一封信一列（D-032 暫定）；vendor_id、activity_id 是社團試算表上的 ID */
+  mail_draft: {
+    id: Generated<string>;
+    club_id: string;
+    vendor_id: string;
+    activity_id: string;
+    current_revision: number;
+    /** 目前有效的核准；跟 approved_digest 同時有值或同時為 null */
+    approved_revision: number | null;
+    approved_digest: string | null;
+    created_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+  };
+  /** 每一版一列，存了就不能改 */
+  mail_draft_revision: {
+    draft_id: string;
+    club_id: string;
+    revision: number;
+    /** lib/mail-storage 的 serializeDraftVersion 產生的原文，必須原樣保存 */
+    content: string;
+    digest: string;
+    created_by: string;
+    created_at: CreatedAt;
+  };
+  /** 每個審核動作一列，只新增、不修改 */
+  mail_review_event: {
+    id: Generated<string>;
+    draft_id: string;
+    revision: number;
+    /** 草稿版本的指紋 */
+    digest: string;
+    action: MailReviewAction;
+    /** 只有系統自動失效時是 null */
+    actor: string | null;
+    note: string | null;
+    created_at: CreatedAt;
+  };
+  /** 每按一次寄出一列 */
+  mail_send_attempt: {
+    id: Generated<string>;
+    club_id: string;
+    draft_id: string;
+    revision: number;
+    digest: string;
+    status: Generated<MailSendStatus>;
+    message_id_header: string;
+    gmail_message_id: string | null;
+    /** 只能放固定代碼與固定說明，不能放 token 或信件全文 */
+    error_code: string | null;
+    error_summary: string | null;
+    requested_by: string;
+    started_at: CreatedAt;
+    finished_at: Date | null;
+    resolution: MailSendResolution | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+    /** 009：同社團唯一；前端每按一次寄出產生一個 */
+    request_id: Generated<string>;
+    /**
+     * 009：算每日額度用的台灣日期（登記當天）。pg 會把 date 轉成本機時區的 Date，
+     * 所以讀取時一律用 sql`quota_date::text` 拿 YYYY-MM-DD 字串
+     */
+    quota_date: ColumnType<string, string | undefined, never>;
+    /** 009：每次修改 +1（trigger 強制），條件式更新用 */
+    version: Generated<number>;
+    execution_id: string | null;
+    execution_version: number | null;
+    dispatch_taken_at: Date | null;
+    http_started_at: Date | null;
+    /** 010：交易 A 綁定的①②資料版本（之前登記的列是 null） */
+    vendor_revision: string | null;
+    reference_revision: string | null;
+    updated_at: CreatedAt;
+  };
+  /** 010：④回寫工作（Outbox），寄出成功時與 sent 同一個交易新增 */
+  mail_writeback_job: {
+    id: Generated<string>;
+    club_id: string;
+    attempt_id: string;
+    mail_id: string;
+    spreadsheet_id: string | null;
+    status: Generated<"pending" | "complete" | "needs_review">;
+    version: Generated<number>;
+    claim_id: string | null;
+    lease_until: Date | null;
+    append_started_at: Date | null;
+    row_sha256: string | null;
+    last_code: string | null;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+  };
+  /** 010：人工確認之後才收到的 Gmail 成功（只新增） */
+  mail_send_conflict: {
+    id: Generated<string>;
+    attempt_id: string;
+    execution_id: string;
+    gmail_message_id: string;
+    code: string;
+    created_at: CreatedAt;
+  };
+  import_batch: {
+    id: Generated<string>;
+    club_id: string;
+    /** 例如 IMP-20261204-153000 */
+    batch_id: string;
+    spreadsheet_id: string;
+    status: Generated<ImportBatchStatus>;
+    /** 最後確認寫好的一步 */
+    step: Generated<ImportBatchStep>;
+    row_count: number;
+    review_reason: string | null;
+    requested_by: string;
+    created_at: CreatedAt;
+    updated_at: CreatedAt;
+    completed_at: Date | null;
+    resolution_note: string | null;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+  };
 }
+
+export type ImportBatchStatus = "in_progress" | "needs_review" | "completed" | "released";
+export type ImportBatchStep = "reserved" | "events" | "vendors_create" | "vendors_update" | "records" | "staging";
+
+export type ProvisioningStatus = "in_progress" | "needs_review" | "completed" | "released";
+export type ProvisioningEvidence = "file_complete" | "file_deleted" | "not_found_after_wait";
+
+export type MailReviewAction = "submit" | "approve" | "reject" | "invalidate";
+export type MailSendStatus = "sending" | "sent" | "failed" | "unknown";
+export type MailSendResolution = "confirmed_sent" | "confirmed_not_sent";
 
 export type ConnectionState = "active" | "revoked" | "invalid";
 

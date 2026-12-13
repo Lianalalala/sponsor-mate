@@ -34,7 +34,7 @@ export default async function LoginStatus({
             登入沒有完成，請再試一次。
           </p>
         )}
-        <SignInButton />
+        <SignInButton callbackURL="/start" />
       </div>
     );
   }

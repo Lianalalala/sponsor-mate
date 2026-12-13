@@ -11,7 +11,7 @@ beforeEach(() => { globalThis.fetch = async () => { throw new Error("No real ser
 afterEach(() => { globalThis.fetch = originalFetch; });
 
 function fixture(club = "club-a") {
-  let user: CurrentUser | null = { name: "離線組員", email: `fixture-${club}@example.invalid`, clubId: club, role: "member" };
+  let user: CurrentUser | null = { id: `user-${club}`, name: "離線組員", email: `fixture-${club}@example.invalid`, clubId: club, role: "member" };
   const tables = new Map(SHEET_DEFINITIONS.map(sheet => [sheet.title as string, [[...sheet.columns], sheet.columns.map(() => "說明")]]));
   function append(sheetName: string, values: Record<string, string>) {
     const sheet = SHEET_DEFINITIONS.find(s => s.title === sheetName)!;
@@ -115,7 +115,7 @@ describe("正式社團資料 → 基本招商信（無寫入、無 Gmail）", ()
     const anonymous = fixture(); anonymous.user(null);
     assert.equal(prepareVendorLetter(await anonymous.load(), "club-a-vendor").status, "not_signed_in");
     assert.deepEqual(anonymous.reads, []);
-    const forbidden = fixture(); forbidden.user({ name: "fixture", email: "fixture@example.invalid", clubId: "club-a", role: null });
+    const forbidden = fixture(); forbidden.user({ id: "user-fixture", name: "fixture", email: "fixture@example.invalid", clubId: "club-a", role: null });
     assert.equal(prepareVendorLetter(await forbidden.load(), "club-a-vendor").status, "forbidden");
     assert.deepEqual(forbidden.reads, []);
     const cross = fixture(); cross.binding("club-b");

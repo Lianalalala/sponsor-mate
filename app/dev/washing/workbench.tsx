@@ -8,7 +8,7 @@ import {
   PickFile,
   useWashingUpload,
   type WashOutput,
-} from "../../import/upload-steps";
+} from "../../(app)/import/upload-steps";
 
 const DISPOSITIONS: Record<ImportDisposition, { strip: string; badge: string }> = {
   阻擋正式匯入: { strip: "bg-[#B3261E]", badge: "bg-[#B3261E] text-white" },
