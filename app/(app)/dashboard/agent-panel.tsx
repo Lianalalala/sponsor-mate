@@ -1,7 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense, use, useEffect, useRef, useState } from "react";
+
+import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
+import { resumeMessage } from "@/lib/agent/create-event-card";
+import type { HomeEmptyState } from "@/lib/agent/home-empty";
 
 // 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁）。對話只存在這個頁面，重新整理就清空。
 
@@ -36,6 +40,12 @@ interface Turn {
   drafts?: DraftCardData[];
   vendors?: VendorProposal[];
   vendorUpdates?: VendorUpdateProposal[];
+  /** 建立活動卡片（沒有活動、或使用者要建立活動時出現） */
+  createEvent?: { reason: "no_events" | "requested" } | null;
+  /** 觸發這張卡片的使用者訊息：建立成功後帶給 Agent，讓它接著做（對話不存資料庫，D-038） */
+  resumeFor?: string;
+  /** 建立活動後自動送出的接續訊息：畫面上只顯示成小字 */
+  note?: string;
 }
 interface VendorUpdateProposal {
   id: string;
@@ -58,7 +68,7 @@ const SUGGESTIONS = [
   "今天還能寄幾封信？",
 ];
 
-export default function AgentPanel({ greeting }: { greeting: string }) {
+export default function AgentPanel({ greeting, emptyState }: { greeting: string; emptyState: Promise<HomeEmptyState> }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,10 +77,10 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns, busy]);
 
-  async function send(text: string) {
+  async function send(text: string, note?: string) {
     const content = text.trim();
     if (!content || busy) return;
-    const next: Turn[] = [...turns, { role: "user", content }];
+    const next: Turn[] = [...turns, { role: "user", content, note }];
     setTurns(next);
     setDraft("");
     setError("");
@@ -83,7 +93,12 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Agent 暫時沒辦法回答，請稍後再試。");
-      setTurns([...next, { role: "assistant", content: data.text, links: data.links, drafts: data.drafts, vendors: data.vendors, vendorUpdates: data.vendorUpdates }]);
+      setTurns([...next, {
+        role: "assistant", content: data.text, links: data.links, drafts: data.drafts, vendors: data.vendors, vendorUpdates: data.vendorUpdates,
+        createEvent: data.createEvent ?? null,
+        // 接續訊息不再當成「原本的要求」，避免建立第二個活動後又重複一次
+        resumeFor: note ? "" : content,
+      }]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -93,6 +108,17 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
 
   const empty = turns.length === 0;
 
+  // 首頁「建立活動」入口：直接在對話裡放一張建立活動卡片，不呼叫 AI、不跳到活動頁
+  function openCreateEvent() {
+    if (busy) return;
+    setError("");
+    setTurns([
+      ...turns,
+      { role: "user", content: "我要建立活動" },
+      { role: "assistant", content: "上傳活動企劃書，我會先幫你整理活動資料，你確認後按「建立活動」。", createEvent: { reason: "requested" }, resumeFor: "" },
+    ]);
+  }
+
   return (
     <div className={`mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-8 ${empty ? "pt-[12vh]" : "min-h-screen pt-8"}`}>
       {empty && <h1 className="mb-6 text-[26px] font-medium text-ink">{greeting}</h1>}
@@ -101,11 +127,18 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
         <ol className="flex-1 space-y-5 pb-6">
           {turns.map((turn, i) => (
             <li key={i} className={turn.role === "user" ? "flex justify-end" : ""}>
-              {turn.role === "user" ? (
+              {turn.role === "user" && turn.note ? (
+                <p className="w-full text-center text-xs text-ink-faint">{turn.note}</p>
+              ) : turn.role === "user" ? (
                 <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-rose-soft px-4 py-2.5 text-ink">{turn.content}</p>
               ) : (
                 <div className="space-y-3">
                   <p className="whitespace-pre-wrap leading-relaxed text-ink">{turn.content}</p>
+                  {turn.createEvent && (
+                    <CreateEventCard
+                      onCreated={(event: CreatedEvent) => void send(resumeMessage(event, turn.resumeFor ?? ""), `已建立活動「${event.name}」`)}
+                    />
+                  )}
                   {turn.vendorUpdates && turn.vendorUpdates.length > 0 && (
                     <ul className="space-y-3">{turn.vendorUpdates.map((u) => <VendorUpdateCard key={u.id} update={u} />)}</ul>
                   )}
@@ -161,6 +194,9 @@ export default function AgentPanel({ greeting }: { greeting: string }) {
 
         {empty && (
           <div className="mt-6">
+            <Suspense fallback={null}>
+              <EmptyStateEntries emptyState={emptyState} onCreateEvent={openCreateEvent} />
+            </Suspense>
             <p className="mb-2 text-[13px] font-medium text-ink-faint">可以這樣問</p>
             <div className="flex flex-wrap gap-2">
               {SUGGESTIONS.map((s) => (
@@ -307,6 +343,31 @@ function DraftCard({ draft: initial }: { draft: DraftCardData }) {
   );
 }
 
+// 首頁空狀態入口：廠商名單空 → 匯入資料；活動紀錄空 → 建立活動；都有資料就不顯示
+function EmptyStateEntries({ emptyState, onCreateEvent }: { emptyState: Promise<HomeEmptyState>; onCreateEvent: () => void }) {
+  const { showImport, showCreateEvent } = use(emptyState);
+  if (!showImport && !showCreateEvent) return null;
+  return (
+    <div className="mb-6 rounded-xl border border-line bg-white px-4 py-4">
+      <p className="text-sm font-medium text-ink">先把資料準備好</p>
+      <ul className="mt-3 space-y-2 text-sm">
+        {showImport && (
+          <li className="flex flex-wrap items-center gap-3">
+            <span className="flex-1 text-ink-muted">廠商名單還是空的。把以前的廠商資料匯進來，Agent 才能幫你寫信。</span>
+            <Link href="/import" className="rounded-lg bg-rose-strong px-3 py-1.5 font-medium text-white hover:bg-rose-hover">匯入資料</Link>
+          </li>
+        )}
+        {showCreateEvent && (
+          <li className="flex flex-wrap items-center gap-3">
+            <span className="flex-1 text-ink-muted">活動紀錄還是空的。上傳企劃書建立這學期的活動。</span>
+            <button type="button" onClick={onCreateEvent} className="rounded-lg bg-rose-strong px-3 py-1.5 font-medium text-white hover:bg-rose-hover">建立活動</button>
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
 function Tag({ tone, children }: { tone: "ok" | "warn" | "rose"; children: React.ReactNode }) {
   const cls = tone === "ok" ? "bg-[#E7F5EC] text-[#1E6B3A]" : tone === "warn" ? "bg-[#FFF3D6] text-[#8A5A00]" : "bg-rose-soft text-rose-strong";
   return <span className={`rounded px-2 py-0.5 text-xs ${cls}`}>{children}</span>;
@@ -351,7 +412,7 @@ function VendorCard({ vendor }: { vendor: VendorProposal }) {
       </dl>
       {vendor.similar.length > 0 && (
         <p className="mx-4 mb-3 rounded-lg bg-[#FFF3D6] px-3 py-2 text-sm text-[#8A5A00]">
-          ①裡有名稱相似的廠商：{vendor.similar.map((s) => `${s.name}（${s.id}）`).join("、")}。確定不是同一家再新增。
+          廠商名單裡有名稱相似的廠商：{vendor.similar.map((s) => `${s.name}（${s.id}）`).join("、")}。確定不是同一家再新增。
         </p>
       )}
       {error && <p role="alert" className="mx-4 mb-3 rounded-lg bg-[#FBECEA] px-3 py-2 text-sm">{error}</p>}

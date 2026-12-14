@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { homeEmptyState, NO_EMPTY_STATE, type HomeEmptyState } from "@/lib/agent/home-empty";
 import { getDb } from "@/lib/db";
+import { listEvents, type Lead } from "@/lib/events/service";
+import { loadVendors } from "@/lib/mail-drafts/service";
 import { readProfile } from "@/lib/onboarding/store";
 
 import { requireRole } from "../require-role";
@@ -15,11 +18,22 @@ function greetingFor(now: Date): string {
   return hour < 5 ? "夜深了" : hour < 11 ? "早安" : hour < 14 ? "午安" : hour < 18 ? "午安" : "晚安";
 }
 
+/** 廠商名單、活動紀錄是不是空的（首頁空狀態入口）。讀不到就當作不知道，不顯示入口。不會 reject。 */
+async function emptyStateFor(lead: Lead): Promise<HomeEmptyState> {
+  const [vendors, events] = await Promise.all([
+    loadVendors(lead).catch(() => null),
+    listEvents(lead).catch(() => null),
+  ]);
+  return vendors === null && events === null ? NO_EMPTY_STATE : homeEmptyState(vendors, events);
+}
+
 async function Home() {
   const user = await requireRole("pr_lead");
   const profile = await readProfile(getDb(), user.id).catch(() => null);
   const name = profile?.displayName || user.name || "";
-  return <AgentPanel greeting={`${greetingFor(new Date())}${name ? `，${name}` : ""}。今天要處理什麼？`} />;
+  // 不 await：對話框先出來，空狀態入口讀完試算表再補上（AgentPanel 裡用 use() 讀）
+  const emptyState = user.clubId ? emptyStateFor({ id: user.id, email: user.email, clubId: user.clubId }) : Promise.resolve(NO_EMPTY_STATE);
+  return <AgentPanel greeting={`${greetingFor(new Date())}${name ? `，${name}` : ""}。今天要處理什麼？`} emptyState={emptyState} />;
 }
 
 export default function DashboardPage() {
