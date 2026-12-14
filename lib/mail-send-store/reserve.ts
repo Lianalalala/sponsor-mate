@@ -46,10 +46,38 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const fail = (code: SendAttemptErrorCode): SendAttemptResult<never> => Object.freeze({ ok: false, code });
 
-/** 只記失敗在哪一步和錯誤代碼／訊息（資料庫、Google 的錯誤訊息不含 token 或信件內容） */
+const SEND_LOG_STAGES = [
+  "讀取 Session／草稿／社團試算表", "交易A（登記寄送）", "寄送作業（記錄結果）",
+  "寄送作業（領取／開始呼叫 Gmail）", "交易B（寄出成功）", "④回寫（排程）",
+  "④回寫（讀取待回寫工作）", "④回寫（領取工作／建立③）", "④回寫（記下開始寫入）", "④回寫（存結果）",
+] as const;
+const SEND_LOG_CATEGORIES = [
+  "Error", "TypeError", "RangeError", "AbortError", "TimeoutError", "SheetsError", "DriveError",
+  "ClubTokenError", "ClubConnectError", "DraftStoreError", "RecordConflictError",
+] as const;
+const SEND_LOG_CODES = [
+  "23505", "23514", "23503", "40001", "40P01", "53300", "57P01",
+  "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND",
+  "invalid_input", "authorization", "request_failed", "invalid_response", "schema_mismatch",
+  "not_connected", "revoked", "invalid_state", "decrypt_failed", "missing_scopes", "temporary_failure",
+] as const;
+
+// 輸出必須取自程式內的常數；不轉型、不截斷、不遮罩外部文字。
+function knownSendLogValue(value: unknown, allowed: readonly string[]): string {
+  return allowed.find((known) => known === value) ?? "unknown";
+}
+
+/** 只記固定階段、分類與代碼；原始例外及其 message／stack／constraint 等欄位一律不輸出。 */
 export function logSendError(stage: string, error: unknown) {
-  const e = error as { name?: string; code?: string; constraint?: string; status?: number; message?: string } | null;
-  console.error(`mail-send: ${stage} 失敗`, e?.name ?? "unknown", e?.code ?? "", e?.constraint ?? "", e?.status ?? "", (e?.message ?? "").slice(0, 200));
+  const field = (key: "name" | "code"): unknown => {
+    try { return typeof error === "object" && error !== null ? Reflect.get(error, key) : undefined; }
+    catch { return undefined; } // 異常 getter／Proxy 也不能改變原本錯誤處理流程。
+  };
+  console.error("mail-send: failure", {
+    stage: knownSendLogValue(stage, SEND_LOG_STAGES),
+    category: knownSendLogValue(field("name"), SEND_LOG_CATEGORIES),
+    code: knownSendLogValue(field("code"), SEND_LOG_CODES),
+  });
 }
 
 /**
