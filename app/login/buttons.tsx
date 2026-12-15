@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { startTransition, useState } from "react";
 
 import { authClient } from "@/lib/auth-client";
 
@@ -58,7 +58,7 @@ export function SignOutButton({ label = "登出" }: { label?: string }) {
         try {
           const result = await authClient.signOut();
           if (result.error) throw new Error();
-          router.replace("/login"); router.refresh();
+          startTransition(() => { router.replace("/login"); router.refresh(); });
         } catch { setError("登出沒有完成，請稍後再試。"); setBusy(false); }
       }}
     >

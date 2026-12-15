@@ -191,11 +191,12 @@ describe("開始連接（POST /api/club/connect/start）", () => {
 // ───────────────────────── 完成連接 ─────────────────────────
 
 describe("完成連接（GET /api/club/connect/callback）", () => {
-  it("成功：寫進資料庫（社團名稱來自 cookie、社團 email 轉小寫），回首頁顯示成功，清掉 cookie", async () => {
+  it("成功：寫進資料庫（社團名稱來自 cookie、社團 email 轉小寫），直接導去 /start（不經過「/」），清掉 cookie", async () => {
     const { deps, calls } = makeDeps();
     const { cookie, state } = await begin(deps);
     const response = await handleCallback(callbackRequest({ code: FAKE_CODE, state }, cookie), deps);
 
+    assert.equal(location(response).pathname, "/start");
     assert.equal(location(response).searchParams.get("connect"), "ok");
     assert.match(setCookie(response), /^sm_club_connect=; .*Max-Age=0/);
     assert.deepEqual(calls.complete, [
@@ -324,11 +325,22 @@ describe("完成連接（GET /api/club/connect/callback）", () => {
     }
   });
 
-  it("導回首頁的網址不含 token、授權碼或 email", async () => {
+  it("失敗時直接導回「連接社團帳號」那一頁顯示原因，不經過「/」（F3：不閃 Landing）", async () => {
+    const { deps } = makeDeps({ completeResult: { ok: false, reason: "already_member" } as const });
+    const { cookie, state } = await begin(deps);
+    const response = await handleCallback(callbackRequest({ code: FAKE_CODE, state }, cookie), deps);
+    assert.equal(location(response).pathname, "/onboarding/club");
+    assert.equal(errorOf(response), "already_member");
+    const bad = await handleStart(startRequest({ clubName: "" }), makeDeps().deps);
+    assert.equal(location(bad).pathname, "/onboarding/club");
+  });
+
+  it("導回的網址不含 token、授權碼或 email，也都不是「/」", async () => {
     for (const options of [{}, { tokenBody: { scope: "openid" } }, { completeResult: { ok: false, reason: "already_member" } as const }]) {
       const { deps } = makeDeps(options);
       const { cookie, state } = await begin(deps);
       const target = (await handleCallback(callbackRequest({ code: FAKE_CODE, state }, cookie), deps)).headers.get("location") ?? "";
+      assert.notEqual(new URL(target, BASE).pathname, "/");
       for (const secret of [FAKE_CODE, FAKE_ACCESS, FAKE_REFRESH, "club.account", "liana"]) {
         assert.equal(target.toLowerCase().includes(secret.toLowerCase()), false, `網址出現 ${secret}`);
       }

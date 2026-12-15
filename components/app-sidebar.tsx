@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, use, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, startTransition, use, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { CommandPalette } from "@/components/command-palette";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
@@ -26,6 +26,8 @@ import {
   IconVendor,
 } from "@/components/ui/icons";
 import { Kbd } from "@/components/ui/kbd";
+import { LinkPendingHint } from "@/components/ui/link-pending";
+import { startRouteProgress } from "@/components/ui/route-progress";
 import { CountBadge } from "@/components/ui/status-chip";
 import { authClient } from "@/lib/auth-client";
 import type { MemberRole } from "@/lib/members";
@@ -41,7 +43,7 @@ interface NavItem {
   icon: ReactNode;
   /** 「紀錄」類用小色塊圖示（Attio 的 Records） */
   block?: string;
-  /** false＝不背景預載（Next.js 預設會預載看得到的連結） */
+  /** false＝不背景預載。其他連結用 Next 預設的預載（auto：先預載到該頁的 loading.tsx 骨架，點下去馬上換畫面） */
   prefetch?: false;
 }
 interface NavSection {
@@ -70,7 +72,8 @@ const NAV: Record<MemberRole, NavSection[]> = {
     {
       title: "管理",
       items: [
-        // 不預載：/import 一載入就會讀社團試算表，背景預載被中斷時會在 log 留下假的「讀取失敗」
+        // 不預載：/import 一載入就會讀社團試算表，背景預載被中斷時會在 log 留下假的「讀取失敗」。
+        // 點下去仍會馬上有回應：連結旁的 LinkPendingHint（useLinkStatus）轉圈＋頁面最上方的進度條，接著顯示 /import 的 loading.tsx 骨架。
         { href: "/import", label: "匯入舊資料", icon: <IconImport />, prefetch: false },
         { href: "/members", label: "成員與權限", icon: <IconMembers /> },
         { href: "/settings", label: "設定", icon: <IconSettings /> },
@@ -131,8 +134,11 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
     try {
       const result = await authClient.signOut();
       if (result.error) throw new Error();
-      router.replace("/login");
-      router.refresh();
+      startRouteProgress();
+      startTransition(() => {
+        router.replace("/login");
+        router.refresh();
+      });
     } catch {
       setSignOutError("登出沒有完成，請重新整理頁面後再試一次。");
     }
@@ -214,6 +220,8 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
                         <span className={active ? "text-rose-strong" : "text-text-muted"}>{item.icon}</span>
                       )}
                       <span className="flex-1 truncate">{item.label}</span>
+                      {/* 下一頁還沒準備好時，按下去立刻轉圈（F3） */}
+                      <LinkPendingHint className={active ? "text-rose-strong" : "text-text-muted"} />
                       {badge ? <CountBadge count={badge} /> : badgesLater ? <Suspense fallback={null}><LaterBadge promise={badgesLater} href={item.href} /></Suspense> : null}
                     </Link>
                   </li>

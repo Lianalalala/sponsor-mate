@@ -2,8 +2,9 @@
 
 import { useActionState, useState } from "react";
 
-import Shell, { MiniApp, Notice, quietLink } from "@/components/onboarding/shell";
+import Shell, { MiniApp, Notice } from "@/components/onboarding/shell";
 import { Badge, Button, IconPlus, Input, Person } from "@/components/ui";
+import { SubmitButton } from "@/components/ui/native-form";
 import { finishOnboardingAction, inviteAction } from "../actions";
 
 export function InviteForm() {
@@ -41,9 +42,10 @@ export function InviteForm() {
         </Button>
       </form>
       <form action={finishOnboardingAction} className="mt-2">
-        <button type="submit" className={quietLink}>
+        {/* F3：按下後立刻轉圈並停用（useFormStatus），目前頁面留著直到首頁準備好 */}
+        <SubmitButton variant="ghost" size="sm" className="w-full" disabled={pending} pendingLabel="正在前往首頁…">
           稍後再邀請
-        </button>
+        </SubmitButton>
       </form>
       <p className="mt-4 text-caption text-text-muted">系統不會寄邀請信，請自己用 LINE 通知組員到網站用這個 Email 登入。</p>
     </Shell>

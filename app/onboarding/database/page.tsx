@@ -1,13 +1,14 @@
 import { redirect } from "next/navigation";
 
 import OnboardingShell, { MiniApp, MiniTable, Notice } from "@/components/onboarding/shell";
-import { Button, ButtonLink, Callout, buttonClass, cn } from "@/components/ui";
+import { ButtonLink, Callout, buttonClass, cn } from "@/components/ui";
+import { NativeForm, SubmitButton } from "@/components/ui/native-form";
 import { loadOnboarding } from "@/lib/onboarding/current";
 import { provisionNotice } from "@/lib/provisioning/messages";
 
 export const metadata = { title: "建立社團資料庫｜最強一人公關部" };
 
-// 按鈕送到既有的 /api/club/spreadsheet（防重複建立、失敗恢復都在那裡和資料庫，D-033 同一套原則）。
+// 按鈕送到既有的 /api/club/spreadsheet，完成後直接導回這一頁（F3：不經過「/」）（防重複建立、失敗恢復都在那裡和資料庫，D-033 同一套原則）。
 export default async function DatabaseStep(props: PageProps<"/onboarding/database">) {
   const [{ user, panel }, params] = await Promise.all([loadOnboarding(), props.searchParams]);
   if (!user) redirect("/onboarding");
@@ -38,12 +39,12 @@ export default async function DatabaseStep(props: PageProps<"/onboarding/databas
           上次建立時發生狀況，已暫停。請先看看社團雲端硬碟裡有沒有新的試算表（不要刪除），再聯絡專案開發者核對。
         </Callout>
       ) : (
-        <form method="post" action="/api/club/spreadsheet" className="space-y-4">
+        <NativeForm method="post" action="/api/club/spreadsheet" className="space-y-4">
           <p className="text-table text-text-muted">一個社團只會建立一份；按下後約需數秒，請等頁面跳轉，不用重按。</p>
-          <Button type="submit" variant="primary" className="w-full">
+          <SubmitButton variant="primary" className="w-full" pendingLabel="建立中…">
             建立資料庫
-          </Button>
-        </form>
+          </SubmitButton>
+        </NativeForm>
       )}
     </OnboardingShell>
   );

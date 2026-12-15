@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 
 import { Badge, Button, Callout, Card, CardBody, CardHeader, IconChevronDown, IconChevronRight, IconPlus, IconRefresh, IconSearch, IconSend, IconSparkle, Input, Label, ProgressBar, StatusChip, Textarea, cn } from "@/components/ui";
 import { Checkbox } from "@/components/ui/client";
@@ -42,7 +42,9 @@ export default function MailWorkbench({ eventId, vendors, drafts }: { eventId: s
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<{ done: number; total: number; failed: string[] } | null>(null);
   const [showPicker, setShowPicker] = useState(drafts.length === 0);
-  const running = progress !== null && progress.done < progress.total;
+  // F3：重新讀資料（router.refresh）包在 transition 裡；新資料回來前按鈕維持載入中，不會先恢復可按
+  const [refreshing, startRefresh] = useTransition();
+  const running = (progress !== null && progress.done < progress.total) || refreshing;
 
   const candidates = vendors.filter((v) => !drafted.has(v.id) && (query === "" || v.name.toLowerCase().includes(query.toLowerCase())));
   const pickable = candidates.filter((v) => !v.stopContact);
@@ -61,7 +63,7 @@ export default function MailWorkbench({ eventId, vendors, drafts }: { eventId: s
     }
     setPicked(new Set());
     setShowPicker(false);
-    router.refresh();
+    startRefresh(() => router.refresh());
   }
 
   const approvedCount = drafts.filter((d) => d.approved).length;
@@ -122,7 +124,8 @@ export default function MailWorkbench({ eventId, vendors, drafts }: { eventId: s
               className="mt-3"
               icon={<IconSparkle />}
               onClick={() => void generate()}
-              disabled={picked.size === 0 || running}
+              loading={running}
+              disabled={picked.size === 0}
             >
               為 {picked.size} 家廠商寫邀約信
             </Button>
@@ -159,7 +162,10 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
   const [open, setOpen] = useState(false);
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  // F3：動作完成後重新讀資料的期間也算忙碌，按鈕維持轉圈，直到新資料換上
+  const [refreshing, startRefresh] = useTransition();
+  const busy = working || refreshing;
   const [error, setError] = useState("");
   const dirty = subject !== draft.subject || body !== draft.body;
 
@@ -168,7 +174,7 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
     setError("");
     try {
       await action();
-      router.refresh();
+      startRefresh(() => router.refresh());
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -225,7 +231,7 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
           <div className="flex flex-wrap gap-2">
             {dirty ? (
               <>
-                <Button variant="primary" disabled={busy} onClick={() => void run(() => post("/api/mail-drafts/save", { draftId: draft.id, revision: draft.revision, subject, body }))}>
+                <Button variant="primary" loading={busy} onClick={() => void run(() => post("/api/mail-drafts/save", { draftId: draft.id, revision: draft.revision, subject, body }))}>
                   {busy ? "儲存中…" : draft.approved ? "儲存修改（要重新核准）" : "儲存修改"}
                 </Button>
                 <Button variant="ghost" onClick={() => { setSubject(draft.subject); setBody(draft.body); }}>還原</Button>
@@ -233,7 +239,7 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
             ) : draft.sendStatus === "sent" ? (
               <>
                 <p className="self-center text-table text-green-fg">這封信已寄出。</p>
-                <Button disabled={busy} onClick={() => void run(async () => { await post("/api/mail-send/writeback", { draftId: draft.id }); setNotice("已寫進往來紀錄與信件紀錄。"); })}
+                <Button loading={busy} onClick={() => void run(async () => { await post("/api/mail-send/writeback", { draftId: draft.id }); setNotice("已寫進往來紀錄與信件紀錄。"); })}
                   title="寄出後會自動寫進往來紀錄與信件紀錄；沒寫進去時按這裡重試（不會重寄信）">
                   {busy ? "寫入中…" : "補寫往來紀錄"}
                 </Button>
@@ -242,13 +248,13 @@ function DraftCard({ draft, vendor }: { draft: Draft; vendor: Vendor | undefined
               <Callout tone="warning" className="w-full">上次寄送結果不明。請到社團 Gmail 的寄件備份確認有沒有寄出，不要重寄。</Callout>
             ) : draft.approved ? (
               <>
-              <Button variant="primary" icon={<IconSend />} disabled={busy || draft.to.length === 0} onClick={() => void send()}>
+              <Button variant="primary" icon={<IconSend />} loading={busy} disabled={draft.to.length === 0} onClick={() => void send()}>
                 {busy ? "寄送中…" : "寄出這一封"}
               </Button>
               <RegenerateButton busy={busy} run={() => run(() => post("/api/mail-drafts/regenerate", { draftId: draft.id, revision: draft.revision }))} />
               </>
             ) : (
-              <Button variant="primary" disabled={busy || draft.to.length === 0} onClick={() => void run(() => post("/api/mail-drafts/approve", { draftId: draft.id, revision: draft.revision }))}>
+              <Button variant="primary" loading={busy} disabled={draft.to.length === 0} onClick={() => void run(() => post("/api/mail-drafts/approve", { draftId: draft.id, revision: draft.revision }))}>
                 {busy ? "核准中…" : "核准這一封"}
               </Button>
             )}

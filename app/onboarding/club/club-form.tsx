@@ -3,11 +3,12 @@
 import { useState } from "react";
 
 import Shell, { MiniApp, MiniCard, MiniTable, Notice } from "@/components/onboarding/shell";
-import { Button, Callout, Field, IconDrive, IconMail, Input } from "@/components/ui";
+import { Callout, Field, IconDrive, IconMail, Input } from "@/components/ui";
+import { NativeForm, SubmitButton } from "@/components/ui/native-form";
 import { CLUB_NAME_MAX_LENGTH } from "@/lib/club-name";
 
 // 只為了讓右邊預覽即時顯示輸入的社團名稱才做成 client component；
-// 表單仍然是原生 POST 到 /api/club/connect/start，流程不變。
+// 表單仍然是原生 POST 到 /api/club/connect/start，流程不變；NativeForm 讓按鈕按下後立刻轉圈、不能重按（F3）。
 export function ClubForm({
   email,
   userName,
@@ -58,7 +59,7 @@ export function ClubForm({
       }
     >
       {notice && <Notice kind={notice.kind} message={notice.message} />}
-      <form method="post" action="/api/club/connect/start" className="space-y-4">
+      <NativeForm method="post" action="/api/club/connect/start" className="space-y-4">
         <Field label="社團名稱" required>
           {(p) => (
             <Input
@@ -75,10 +76,10 @@ export function ClubForm({
         <Callout tone="info">
           按下後 Google 會請你選帳號，請選<strong className="font-medium">社團的</strong>帳號，不是你的個人帳號。授權畫面請勾選全部權限。
         </Callout>
-        <Button type="submit" variant="primary" className="w-full">
+        <SubmitButton variant="primary" className="w-full" pendingLabel="正在前往 Google…">
           連接社團帳號
-        </Button>
-      </form>
+        </SubmitButton>
+      </NativeForm>
       <p className="mt-6 text-caption text-text-muted">
         你是組員嗎？請公關長在系統裡邀請 {email}，被邀請後重新整理這一頁就可以進去。
       </p>

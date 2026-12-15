@@ -1,11 +1,13 @@
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import { OnboardingSkeleton } from "@/components/onboarding/skeleton";
 import { loadOnboarding, pathFor } from "@/lib/onboarding/current";
 
 // /start 不顯示內容，只負責把人帶到該去的地方（12/11）：
 // 還沒走完 onboarding 就帶到對應的那一步；走完的公關長與組員都去 /dashboard（M8）。
-// 連接社團帳號、建立資料庫的 API 完成後都導回這裡，網址上的結果代碼原樣轉給對應的步驟頁顯示。
+// 連接社團帳號成功（?connect=ok）會導回這裡；其他結果代碼現在由 API 直接導到對應步驟（F3），
+// 這裡仍保留轉送，讓舊連結也能用。等待時顯示 onboarding 骨架（跟 onboarding 頁同版型），不是一行字或空白頁。
 // 這裡只決定去哪，權限檢查在每一頁和每個 API 的伺服器端。
 
 const pick = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
@@ -26,5 +28,5 @@ async function Start(props: PageProps<"/start">) {
   return redirect(pathFor(ctx, pick(params.connect) === "ok"));
 }
 export default function StartPage(props: PageProps<"/start">) {
-  return <Suspense fallback={<p role="status" className="p-6 text-body text-text-muted">正在確認登入後的下一步…</p>}><Start {...props} /></Suspense>;
+  return <Suspense fallback={<OnboardingSkeleton label="正在確認登入後的下一步" />}><Start {...props} /></Suspense>;
 }

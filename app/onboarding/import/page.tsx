@@ -1,7 +1,8 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import OnboardingShell, { MiniApp, MiniCard, MiniTable, quietLink } from "@/components/onboarding/shell";
-import { StatusChip, buttonClass } from "@/components/ui";
+import { ButtonLink, StatusChip } from "@/components/ui";
 import { loadOnboarding } from "@/lib/onboarding/current";
 
 export const metadata = { title: "匯入舊資料｜最強一人公關部" };
@@ -21,12 +22,13 @@ export default async function ImportStep() {
       preview={<ImportPreview />}
     >
       <div className="space-y-2">
-        <a href="/import" className={buttonClass("primary", "md", "w-full")}>
+        {/* 不預載 /import：一載入就會讀社團試算表（同側邊欄的理由）；按下後 ButtonLink 會立刻轉圈 */}
+        <ButtonLink href="/import" prefetch={false} variant="primary" className="w-full">
           開始匯入
-        </a>
-        <a href="/onboarding/invite" className={quietLink}>
+        </ButtonLink>
+        <Link href="/onboarding/invite" className={quietLink}>
           稍後再匯入
-        </a>
+        </Link>
       </div>
       <p className="mt-6 text-caption text-text-muted">之後也可以從首頁再進來匯入。</p>
     </OnboardingShell>

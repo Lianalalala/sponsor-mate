@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from "react";
 
 import { cn } from "./cn";
+import { LinkPendingOverlay } from "./link-pending";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md";
@@ -45,7 +46,7 @@ export function Button({ variant = "secondary", size = "md", icon, loading, clas
   );
 }
 
-/** 看起來像按鈕的連結 */
+/** 看起來像按鈕的連結。下一頁還沒準備好時，按下後立刻蓋上轉圈（F3，Next 的 useLinkStatus） */
 export function ButtonLink({
   variant = "secondary",
   size = "md",
@@ -55,9 +56,10 @@ export function ButtonLink({
   ...rest
 }: ComponentProps<typeof Link> & { variant?: ButtonVariant; size?: ButtonSize; icon?: ReactNode }) {
   return (
-    <Link className={buttonClass(variant, size, className)} {...rest}>
+    <Link className={buttonClass(variant, size, cn("relative", className))} {...rest}>
       {icon}
       {children}
+      <LinkPendingOverlay />
     </Link>
   );
 }

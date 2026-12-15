@@ -14,7 +14,8 @@ function harness(result: { error?: object } | Error) {
   }).outputText;
   const require = createRequire(import.meta.url);
   new Function("require", "module", "exports", code)((name: string) => {
-    if (name === "react") return { useState: (initial: unknown) => [initial, (value: unknown) => changes.push(value)] };
+    // F3：換頁包在 startTransition 裡；測試替身直接執行
+    if (name === "react") return { useState: (initial: unknown) => [initial, (value: unknown) => changes.push(value)], startTransition: (fn: () => void) => fn() };
     if (name === "next/navigation") return { useRouter: () => ({ replace: (url: string) => navigation.push(url), refresh: () => navigation.push("refresh") }) };
     if (name === "@/lib/auth-client") return { authClient: { signIn: { social: run }, signOut: run } };
     return require(name);

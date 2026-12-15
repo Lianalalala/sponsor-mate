@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import BrandLogo from "@/app/components/brand-logo";
@@ -37,10 +38,10 @@ export default function OnboardingShell({
           <section className="flex flex-col justify-center px-6 py-10 sm:px-12">
             <div className="w-full max-w-sm">
               {back && (
-                <a href={back} className="mb-6 inline-flex items-center gap-1 text-table text-text-muted hover:text-text" aria-label="上一步">
+                <Link href={back} className="mb-6 inline-flex items-center gap-1 text-table text-text-muted hover:text-text" aria-label="上一步">
                   <IconArrowLeft size={14} />
                   上一步
-                </a>
+                </Link>
               )}
               {current > 0 && (
                 <p className="text-caption text-text-faint tabular-nums">

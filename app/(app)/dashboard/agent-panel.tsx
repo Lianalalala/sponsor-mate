@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Fragment, Suspense, use, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense, startTransition, use, useEffect, useRef, useState } from "react";
 
 import AssignmentCard from "@/components/assistant/assignment-card";
 import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
@@ -119,7 +119,7 @@ export default function AgentPanel({ greeting, emptyState, role, storageKey, sum
   useEffect(() => {
     if (!ask || asked.current) return;
     asked.current = true;
-    router.replace("/dashboard", { scroll: false });
+    startTransition(() => router.replace("/dashboard", { scroll: false }));
     void send(ask, undefined, restoreTurns<Turn>(storageKey));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);

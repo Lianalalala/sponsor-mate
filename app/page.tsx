@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 
 import { ButtonLink, IconArrowRight, IconDrive, IconMembers, IconShield, Skeleton } from "@/components/ui";
@@ -11,20 +10,8 @@ import { ProductPreview } from "./landing/product-preview";
 
 // Landing 頁（12/15 M10 改版，版型參考 Attio 官網）：置中大標題＋產品預覽＋功能段落＋信任說明。
 // 示範畫面用 M1 元件畫（app/landing/mock-app.tsx），資料全部虛構；不放推薦語、合作 logo、使用數字。
-// 連接社團帳號、建立資料庫的 API 完成後會導回「/」並帶結果代碼，這種情況直接轉給 /start 處理。
-
-const RESULT_KEYS = ["connect", "connect_error", "sheet", "sheet_error"];
-
-async function ResultRedirect(props: PageProps<"/">) {
-  const params = await props.searchParams;
-  const query = new URLSearchParams();
-  for (const key of RESULT_KEYS) {
-    const value = params[key];
-    if (typeof value === "string") query.set(key, value);
-  }
-  if (query.size > 0) redirect(`/start?${query.toString()}`);
-  return null;
-}
+// F3：這一頁不再自己轉址。連接社團帳號、建立資料庫的 API 直接導回 onboarding；
+// 舊網址「/?connect=…」「/?sheet=…」由 proxy.ts 在渲染前轉走（lib/onboarding/result-redirect.ts），Landing 不會先閃出來。
 
 type Viewer = { state: "signed_in"; name: string; email: string } | { state: "signed_out" } | { state: "unavailable" };
 
@@ -100,13 +87,9 @@ const TRUST: Array<{ icon: ReactNode; title: string; body: string }> = [
   { icon: <IconMembers size={18} />, title: "換屆時跟著社團帳號交接", body: "新任公關長接手社團帳號，就能繼續使用既有的資料與設定。" },
 ];
 
-export default function LandingPage(props: PageProps<"/">) {
+export default function LandingPage() {
   return (
     <div className="min-h-screen bg-canvas text-text">
-      <Suspense fallback={null}>
-        <ResultRedirect {...props} />
-      </Suspense>
-
       <header className="sticky top-0 z-40 border-b border-border bg-canvas">
         <nav className="mx-auto flex max-w-6xl items-center gap-8 px-4 py-3 sm:px-6">
           <Link href="/" aria-label="Sponsor Mate 最強一人公關部，回首頁" className="shrink-0">

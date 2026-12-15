@@ -1,6 +1,6 @@
 // 首頁「社團資料庫」區塊要顯示什麼。
 //
-// 1. provisionNotice：按下「建立資料庫」導回首頁後，依 ?sheet=<狀態>／?sheet_error=<代碼> 顯示固定訊息。
+// 1. provisionNotice：按下「建立資料庫」導回 /onboarding/database 後，依 ?sheet=<狀態>／?sheet_error=<代碼> 顯示固定訊息。
 //    網址上的代碼使用者可以自己改，所以只認得清單裡的代碼，其他一律不顯示，也不會把網址內容印到畫面上。
 // 2. spreadsheetPanel：依資料庫裡的狀態（不是網址）決定顯示按鈕、試算表連結，還是「建立中／等核對」。
 
