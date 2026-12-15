@@ -45,12 +45,12 @@ export interface OnboardingState {
   justConnected: boolean;
 }
 
-/** 回傳要去的網址：還在 onboarding 就回傳某一步，走完了回傳 /dashboard 或 /work */
+/** 回傳要去的網址：還在 onboarding 就回傳某一步，走完了回傳 /dashboard（M8：組員也用首頁 Agent） */
 export function nextPath(state: OnboardingState): string {
   if (!state.signedIn) return STEP_PATH.welcome;
   if (!state.hasProfile) return STEP_PATH.profile;
   if (state.role === null) return STEP_PATH.club;
-  if (state.role === "member") return "/work";
+  if (state.role === "member") return "/dashboard";
   if (state.justConnected) return STEP_PATH.confirm;
   if (!state.spreadsheetReady) return STEP_PATH.database;
   if (!state.onboardingDone) return STEP_PATH.import;

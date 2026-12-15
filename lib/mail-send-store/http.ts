@@ -7,7 +7,9 @@ import { after } from "next/server";
 
 import { getAuth } from "../auth.ts";
 import { getDb } from "../db/index.ts";
-import { fail, guard, json } from "../events/http.ts";
+import { fail, guard, json, memberGuard } from "../events/http.ts";
+import { authorizeDraft } from "../mail-drafts/access.ts";
+import { dbDraftAccess } from "../mail-drafts/access-deps.ts";
 import type { SendAttemptErrorCode } from "../mail-send/attempts.ts";
 import { createGoogleMailWritebackWorker, createMailWritebackKickoff, createRegisteredGmailAdapter, getClubDeliveryDependencies } from "../mail-send/delivery.ts";
 import { createNeonWritebackStore } from "./writeback.ts";
@@ -34,12 +36,15 @@ export const SEND_MESSAGE: Partial<Record<SendAttemptErrorCode, string>> = {
   unavailable: "暫時無法寄送，請稍後再試。",
 };
 
-export const sendHandler = guard(async (request, lead) => {
+// M9：組員也可以寄（社團開了「組員可自行寄信」、而且是分配給他的廠商）；交易 A 裡還會用 Neon 再查一次寄送權限
+export const sendHandler = memberGuard(async (request, lead) => {
   const b = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!b || typeof b.draftId !== "string" || !UUID.test(b.draftId) || !Number.isInteger(b.revision) ||
     typeof b.requestId !== "string" || !UUID.test(b.requestId)) {
     return fail(400, "資料格式不正確，請重新整理頁面再試。");
   }
+  const access = await authorizeDraft(dbDraftAccess(getDb(), lead.clubId), lead, { draftId: b.draftId }, "send");
+  if (!access.ok) return fail(access.status, access.message);
   const auth = await getAuth().api.getSession({ headers: request.headers });
   if (!auth) return fail(401, "請重新登入。");
   const session = { sessionId: auth.session.id };

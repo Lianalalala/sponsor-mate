@@ -21,8 +21,8 @@ describe("nextPath：onboarding 下一步", () => {
     assert.equal(nextPath({ ...lead, hasProfile: false, role: "member" }), "/onboarding/profile");
   });
   it("不在任何社團 → 連接社團帳號", () => assert.equal(nextPath({ ...lead, role: null }), "/onboarding/club"));
-  it("組員 → 我的工作，不走公關長的步驟", () =>
-    assert.equal(nextPath({ ...lead, role: "member", spreadsheetReady: false, onboardingDone: false }), "/work"));
+  it("組員 → 首頁（M8：兩種角色都到 /dashboard），不走公關長的步驟", () =>
+    assert.equal(nextPath({ ...lead, role: "member", spreadsheetReady: false, onboardingDone: false }), "/dashboard"));
   it("剛連接完 → 確認社團資料", () =>
     assert.equal(nextPath({ ...lead, justConnected: true, spreadsheetReady: false }), "/onboarding/club/confirm"));
   it("還沒建資料庫 → 建立資料庫", () => assert.equal(nextPath({ ...lead, spreadsheetReady: false }), "/onboarding/database"));

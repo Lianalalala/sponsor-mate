@@ -27,7 +27,7 @@ async function CatalogContent(props: PageProps<"/workspace/[kind]">) {
   const kind = params.kind as CatalogKind;
   const title = CATALOG_LABELS[kind];
   // URL 只接受顯示用的篩選／已授權 ID；不能改變 Session 或資料來源。
-  if (Object.entries(search).some(([key, value]) => !["q", "activity", "page", "id"].includes(key) || typeof value !== "string")) {
+  if (Object.entries(search).some(([key, value]) => !["q", "activity", "page", "id", "filter"].includes(key) || typeof value !== "string")) {
     return <><PageHeader title={title} /><PageBody><p role="alert" className="text-body text-red-fg">查詢條件不正確，請從工作區導航重新開啟。</p></PageBody></>;
   }
   const result = await getWorkspaceCatalog(await headers());
@@ -68,6 +68,7 @@ async function CatalogContent(props: PageProps<"/workspace/[kind]">) {
       role={user.role}
       addButton={canAdd ? (selected ? edit : <VendorAddForm />) : undefined}
       initialSelectedId={selected?.id}
+      initialFilter={typeof search.filter === "string" ? search.filter : undefined}
     />;
   }
   // 新增／修改廠商的按鈕放在頁首右側，按下後用對話框填寫

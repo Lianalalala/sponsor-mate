@@ -3,6 +3,8 @@ import { Suspense, type ReactNode } from "react";
 import AppSidebar from "@/components/app-sidebar";
 import { ROLE_LABEL } from "@/lib/members";
 import { getRequestUser } from "@/lib/request-user";
+import { taskBadge } from "@/lib/tasks/compute";
+import { getRequestTasks } from "@/lib/tasks/request";
 
 // 登入後各頁共用的外框：左側邊欄＋右邊內容。
 // 這裡只讀登入者來「顯示」側邊欄；權限檢查在每一頁的 requireRole 做
@@ -11,12 +13,15 @@ import { getRequestUser } from "@/lib/request-user";
 async function Sidebar() {
   const user = await getRequestUser().catch(() => null);
   if (!user?.role || !user.clubId) return null; // 頁面本身會把人導走
+  // M8：待辦徽章要讀社團試算表，不 await，側邊欄先出來、算好再補上（跟 /tasks 共用同一次計算）
+  const badgesLater = getRequestTasks().then((t) => (t.status === "ok" ? { "/tasks": taskBadge(t.categories) } : {}));
   return (
     <AppSidebar
       role={user.role}
       roleLabel={ROLE_LABEL[user.role]}
       clubName={user.clubName ?? ""}
       userName={user.name || user.email}
+      badgesLater={badgesLater}
     />
   );
 }

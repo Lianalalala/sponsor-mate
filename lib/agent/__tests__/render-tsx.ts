@@ -29,18 +29,33 @@ export const fakeLink = {
   },
 };
 
-/** components/ui 的最小替身：Button 輸出 <button>，其他元件輸出 <div>／<span>，圖示不輸出 */
+const omit = (props: Record<string, unknown>, keys: string[]) => Object.fromEntries(Object.entries(props).filter(([k]) => !keys.includes(k)));
+
+function FakeButton(props: Record<string, unknown>) {
+  return createElement("button", { type: "button", ...omit(props, ["children", "icon", "variant", "size", "loading"]) }, props.children as ReactNode);
+}
+function FakeButtonLink(props: Record<string, unknown>) {
+  return createElement("a", omit(props, ["children", "icon", "variant", "size"]), props.children as ReactNode);
+}
+function FakeStatusChip({ status, label }: { status: string; label?: string }) {
+  return createElement("span", { "data-status": status }, label ?? status);
+}
+function FakeBox({ children }: { children?: ReactNode }) {
+  return createElement("div", null, children);
+}
+function FakeIcon() {
+  return null;
+}
+
+/** components/ui 的最小替身：Button 輸出 <button>，其他元件輸出 <div>，圖示不輸出 */
 export const fakeUi = new Proxy({} as Record<string, unknown>, {
   get(_target, key: string) {
     if (key === "__esModule") return true;
     if (key === "cn") return (...parts: unknown[]) => parts.filter(Boolean).join(" ");
-    if (key.startsWith("Icon")) return () => null;
-    if (key === "Button") return ({ children, icon: _icon, variant: _v, size: _s, loading: _l, ...props }: Record<string, unknown>) =>
-      createElement("button", { type: "button", ...props }, children as ReactNode);
-    if (key === "ButtonLink") return ({ children, icon: _icon, variant: _v, size: _s, ...props }: Record<string, unknown>) =>
-      createElement("a", props, children as ReactNode);
-    if (key === "StatusChip") return ({ status, label }: { status: string; label?: string }) =>
-      createElement("span", { "data-status": status }, label ?? status);
-    return ({ children }: { children?: ReactNode }) => createElement("div", null, children);
+    if (key.startsWith("Icon")) return FakeIcon;
+    if (key === "Button") return FakeButton;
+    if (key === "ButtonLink") return FakeButtonLink;
+    if (key === "StatusChip") return FakeStatusChip;
+    return FakeBox;
   },
 });

@@ -1,35 +1,22 @@
 "use client";
 
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, use, useEffect, useRef, useState } from "react";
 
 import AssignmentCard from "@/components/assistant/assignment-card";
 import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
+import DraftCard from "@/components/assistant/draft-card";
+import type { DraftCardData } from "@/lib/agent/cards";
 import type { AssignmentCard as AssignmentCardData } from "@/lib/agent/assignment-tools";
 import { GuideCards, ImportDoneNotice } from "@/components/assistant/home-guide";
 import { resumeMessage } from "@/lib/agent/create-event-card";
 import { importDoneCount, type HomeEmptyState } from "@/lib/agent/home-empty";
-import {
-  Badge, Button, ButtonLink, Callout, Card, cn, Field, IconArrowRight, IconEdit, IconFile, IconRefresh, IconSend, Input,
-  SectionLabel, Spinner, StatusChip, Textarea, type StatusKey,
-} from "@/components/ui";
+import { askFromQuery } from "@/lib/tasks/ask";
+import { Badge, Button, ButtonLink, Callout, Card, cn, IconArrowRight, IconSend, SectionLabel, Spinner } from "@/components/ui";
 
-// 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁）。對話只存在這個頁面，重新整理就清空。
+// 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁；M8 起公關長與組員都用這一頁）。
+// ?ask=<文字>：從待辦「請 Agent 擬稿」、⌘K 指令面板帶過來，進來後自動送出一次，再從網址拿掉。
 
-interface DraftCardData {
-  id: string;
-  eventId: string;
-  eventName: string;
-  revision: number;
-  vendorName: string;
-  to: string[];
-  subject: string;
-  body: string;
-  attachments: string[];
-  approved: boolean;
-  sendStatus: "sending" | "sent" | "failed" | "unknown" | null;
-}
 interface VendorProposal {
   id: string;
   name: string;
@@ -71,15 +58,23 @@ async function post(url: string, body: object) {
   return data;
 }
 
-const SUGGESTIONS = [
-  "這學期有哪些活動？",
-  "有哪些已核准、還沒寄出的邀約信？",
-  "幫最近的活動寫邀約信給還沒聯絡的廠商",
-  "今天還能寄幾封信？",
-  "把還沒分配的廠商平均分給大家",
-];
+const SUGGESTIONS: Record<"pr_lead" | "member", string[]> = {
+  pr_lead: [
+    "這學期有哪些活動？",
+    "有哪些已核准、還沒寄出的邀約信？",
+    "幫最近的活動寫邀約信給還沒聯絡的廠商",
+    "把還沒分配的廠商平均分給大家",
+    "今天還能寄幾封信？",
+  ],
+  member: [
+    "分配給我的廠商有哪些？",
+    "幫我寫邀約信給還沒聯絡的廠商",
+    "我的信有哪些還沒寄出？",
+  ],
+};
 
-export default function AgentPanel({ greeting, emptyState }: { greeting: string; emptyState: Promise<HomeEmptyState> }) {
+export default function AgentPanel({ greeting, emptyState, role }: { greeting: string; emptyState: Promise<HomeEmptyState>; role: "pr_lead" | "member" }) {
+  const router = useRouter();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -93,6 +88,16 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
   const importDone = importDoneCount(searchParams.get("from"), searchParams.get("created"));
 
   useEffect(() => { if (focusAgent) inputRef.current?.focus(); }, [focusAgent]);
+  // ?ask=…：自動送出一次（StrictMode 下 effect 會跑兩次，用 ref 擋掉第二次），然後從網址拿掉，重新整理不會重送
+  const ask = askFromQuery(searchParams.get("ask"));
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!ask || asked.current) return;
+    asked.current = true;
+    router.replace("/dashboard", { scroll: false });
+    void send(ask);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns, busy]);
 
   async function send(text: string, note?: string) {
@@ -228,176 +233,17 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
             </Suspense>
             <SectionLabel className="mb-2">可以這樣問</SectionLabel>
             <div className="flex flex-wrap gap-2">
-              {SUGGESTIONS.map((s) => (
+              {SUGGESTIONS[role].map((s) => (
                 <Button key={s} variant="secondary" size="sm" onClick={() => void send(s)} disabled={busy} className="rounded-full">
                   {s}
                 </Button>
               ))}
             </div>
-            <p className="mt-6 text-caption text-text-faint">Agent 可以查資料、幫你寫邀約信草稿；核准和寄出都要由你在邀約信頁逐封確認。</p>
+            <p className="mt-6 text-caption text-text-faint">Agent 可以查資料、幫你寫邀約信草稿；每一封信都要由你在卡片上確認後才會寄出或送審。</p>
           </div>
         )}
       </div>
     </div>
-  );
-}
-
-// 對話裡的信件卡片。按「核准並寄出」＝公關長看過這一版、逐封核准後寄出（走現有的核准與寄出 API，寄前檢核照跑）。
-function DraftCard({ draft: initial }: { draft: DraftCardData }) {
-  const [draft, setDraft] = useState(initial);
-  const [state, setState] = useState<"open" | "later" | "sent" | "unknown">(
-    draft.sendStatus === "sent" ? "sent" : draft.sendStatus === "unknown" || draft.sendStatus === "sending" ? "unknown" : "open",
-  );
-  const [expanded, setExpanded] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [subject, setSubject] = useState(initial.subject);
-  const [body, setBody] = useState(initial.body);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const mailHref = `/mail?event=${encodeURIComponent(draft.eventId)}`;
-  const canSend = draft.to.length > 0;
-
-  // 在卡片裡直接改信：存成新版本（跟邀約信頁同一個 API），改過的信要重新核准
-  async function saveEdit() {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await post("/api/mail-drafts/save", { draftId: draft.id, revision: draft.revision, subject, body });
-      const changed = r.revision !== draft.revision;
-      setDraft({ ...draft, revision: r.revision, subject: subject.trim(), body: body.trim(), approved: changed ? false : draft.approved });
-      setEditing(false);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function regenerate() {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await post("/api/mail-drafts/regenerate", { draftId: draft.id, revision: draft.revision });
-      setDraft({ ...draft, revision: r.revision, subject: r.subject, body: r.body, to: r.to, attachments: r.attachments, approved: false });
-      setSubject(r.subject);
-      setBody(r.body);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function approveAndSend() {
-    if (!window.confirm(`確定要寄出給 ${draft.to.join("、")}？\n主旨：${draft.subject}\n寄出後無法收回。`)) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (!draft.approved) await post("/api/mail-drafts/approve", { draftId: draft.id, revision: draft.revision });
-      const result = await post("/api/mail-send", { draftId: draft.id, revision: draft.revision, requestId: crypto.randomUUID() });
-      setState(result.status === "sent" ? "sent" : "unknown");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const chip: { status: StatusKey; label?: string } =
-    state === "sent" ? { status: "sent" }
-      : state === "unknown" ? { status: initial.sendStatus === "sending" ? "sending" : "unknown" }
-      : initial.sendStatus === "failed" ? { status: "failed" }
-      : draft.approved ? { status: "approved" } : { status: "draft", label: "待核准" };
-
-  if (state === "later") {
-    return (
-      <li>
-        <Card className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-table text-text-muted">
-          <span>「{draft.vendorName}」的信已留在待核准。</span>
-          <Link href={mailHref} className="text-text underline underline-offset-4 hover:text-text-muted">之後到邀約信頁處理</Link>
-          <Button variant="ghost" size="sm" onClick={() => setState("open")}>打開</Button>
-        </Card>
-      </li>
-    );
-  }
-
-  return (
-    <li>
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-          <span className="text-body font-medium text-text">{draft.vendorName}</span>
-          <span className="text-table text-text-muted">{draft.eventName}</span>
-          <StatusChip status={chip.status} label={chip.label} className="ml-auto" />
-        </div>
-        <div className="space-y-3 px-4 py-3">
-          <dl className="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-table">
-            <dt className="text-text-muted">收件人</dt>
-            <dd className="break-words text-text">{canSend ? draft.to.join("、") : "（沒有 Email）"}</dd>
-            {!editing && (
-              <>
-                <dt className="text-text-muted">主旨</dt>
-                <dd className="break-words font-medium text-text">{draft.subject}</dd>
-              </>
-            )}
-            <dt className="text-text-muted">附件</dt>
-            <dd>
-              {draft.attachments.length ? (
-                <ul className="flex flex-wrap gap-1.5">
-                  {draft.attachments.map((a) => (
-                    <li key={a} className="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-1.5 py-0.5 text-caption text-text">
-                      <IconFile size={12} className="text-text-muted" />
-                      企劃書 {a}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="text-text-muted">無</span>
-              )}
-            </dd>
-          </dl>
-          {editing ? (
-            <div className="space-y-3 border-t border-border pt-3">
-              <Field label="主旨">
-                {(p) => <Input {...p} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={150} />}
-              </Field>
-              <Field label="內文">
-                {(p) => <Textarea {...p} value={body} onChange={(e) => setBody(e.target.value)} rows={14} />}
-              </Field>
-              <div className="flex gap-2">
-                <Button variant="primary" size="sm" disabled={busy || !subject.trim() || !body.trim()} onClick={() => void saveEdit()}>
-                  {busy ? "儲存中…" : draft.approved ? "儲存（要重新核准）" : "儲存"}
-                </Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEditing(false); setSubject(draft.subject); setBody(draft.body); }}>取消</Button>
-              </div>
-            </div>
-          ) : (
-            <div className="border-t border-border pt-3">
-              <p className={cn("whitespace-pre-wrap text-body leading-relaxed text-text", !expanded && "line-clamp-6")}>{draft.body}</p>
-              <button type="button" onClick={() => setExpanded(!expanded)} className="mt-1 text-caption text-text-muted hover:text-text">{expanded ? "收起" : "看完整內容"}</button>
-            </div>
-          )}
-          {error && <Callout tone="error">{error}</Callout>}
-          {state === "unknown" && <Callout tone="warning">已呼叫 Gmail，但結果不明。請到社團 Gmail 的寄件備份確認，不要重寄。</Callout>}
-        </div>
-        {state === "open" && !editing && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border bg-surface px-4 py-2.5">
-            {canSend ? (
-              <Button variant="primary" size="sm" icon={<IconSend size={12} />} disabled={busy} onClick={() => void approveAndSend()}>
-                {busy ? "寄送中…" : draft.approved ? "寄出" : "核准並寄出"}
-              </Button>
-            ) : (
-              <span className="text-table text-orange-fg">沒有 Email，不能用系統寄出</span>
-            )}
-            <Button variant="secondary" size="sm" icon={<IconEdit size={12} />} disabled={busy} onClick={() => { setEditing(true); setExpanded(true); }}>修改</Button>
-            <Button variant="secondary" size="sm" disabled={busy} onClick={() => setState("later")}>稍後處理</Button>
-            <Button variant="secondary" size="sm" icon={<IconRefresh size={12} />} disabled={busy} onClick={() => void regenerate()} title="廠商或活動資料改過時，用試算表最新資料重寫（要重新核准）">用最新資料重寫</Button>
-            <Link href={mailHref} className="ml-auto inline-flex items-center gap-1 text-table text-text-muted hover:text-text">
-              邀約信頁 <IconArrowRight size={12} />
-            </Link>
-          </div>
-        )}
-      </Card>
-    </li>
   );
 }
 

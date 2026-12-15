@@ -32,15 +32,15 @@ async function emptyStateFor(lead: Lead): Promise<HomeEmptyState> {
 }
 
 async function Home() {
-  const user = await requireRole("pr_lead");
+  const user = await requireRole("member"); // M8：組員也用首頁 Agent
   const profile = await readProfile(getDb(), user.id).catch(() => null);
   const name = profile?.displayName || user.name || "";
   // 不 await：對話框先出來，空狀態入口讀完試算表再補上（AgentPanel 裡用 use() 讀）
-  const emptyState = user.clubId ? emptyStateFor({ id: user.id, email: user.email, clubId: user.clubId }) : Promise.resolve(NO_EMPTY_STATE);
+  const emptyState = user.clubId && user.role === "pr_lead" ? emptyStateFor({ id: user.id, email: user.email, clubId: user.clubId }) : Promise.resolve(NO_EMPTY_STATE);
   return (
     <>
       <PageHeader title="首頁" icon={<IconHome />} />
-      <AgentPanel greeting={`${greetingFor(new Date())}${name ? `，${name}` : ""}。今天要處理什麼？`} emptyState={emptyState} />
+      <AgentPanel greeting={`${greetingFor(new Date())}${name ? `，${name}` : ""}。今天要處理什麼？`} emptyState={emptyState} role={user.role} />
     </>
   );
 }

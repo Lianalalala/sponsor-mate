@@ -26,6 +26,8 @@ export interface VendorsTableProps {
   /** 頁首右側的「新增廠商」（公關長） */
   addButton?: ReactNode;
   initialSelectedId?: string;
+  /** 網址 ?filter=unassigned 等（從待辦「到廠商頁」帶過來） */
+  initialFilter?: string;
 }
 
 const FILTERS: { id: VendorFilter; label: string }[] = [
@@ -40,9 +42,9 @@ const FILTERS: { id: VendorFilter; label: string }[] = [
 
 const dateFormat = new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" });
 
-export default function VendorsTable({ rows, events, eventId, members, me, role, addButton, initialSelectedId }: VendorsTableProps) {
+export default function VendorsTable({ rows, events, eventId, members, me, role, addButton, initialSelectedId, initialFilter }: VendorsTableProps) {
   const router = useRouter();
-  const [filter, setFilter] = useState<VendorFilter>("all");
+  const [filter, setFilter] = useState<VendorFilter>(() => FILTERS.find((f) => f.id === initialFilter)?.id ?? "all");
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(initialSelectedId ?? null);
   const [busy, setBusy] = useState(false);

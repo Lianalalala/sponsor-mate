@@ -11,9 +11,9 @@ describe("pageAccessFor", () => {
     }
   });
 
-  it("組員可以進一般頁，進公關長專用頁會被帶回 /work", () => {
+  it("組員可以進一般頁，進公關長專用頁會被帶回首頁 /dashboard（仍然不能進）", () => {
     assert.deepEqual(pageAccessFor("member", "member"), { allowed: true });
-    assert.deepEqual(pageAccessFor("member", "pr_lead"), { allowed: false, redirectTo: "/work" });
+    assert.deepEqual(pageAccessFor("member", "pr_lead"), { allowed: false, redirectTo: "/dashboard" });
   });
 
   it("公關長兩種頁都能進", () => {
@@ -23,8 +23,8 @@ describe("pageAccessFor", () => {
 });
 
 describe("homePathFor", () => {
-  it("公關長的首頁是 dashboard，組員是我的工作", () => {
+  it("M8：兩種角色登入後都到首頁 /dashboard", () => {
     assert.equal(homePathFor("pr_lead"), "/dashboard");
-    assert.equal(homePathFor("member"), "/work");
+    assert.equal(homePathFor("member"), "/dashboard");
   });
 });
