@@ -5,8 +5,9 @@ import { useSearchParams } from "next/navigation";
 import { Fragment, Suspense, use, useEffect, useRef, useState } from "react";
 
 import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
+import { GuideCards, ImportDoneNotice } from "@/components/assistant/home-guide";
 import { resumeMessage } from "@/lib/agent/create-event-card";
-import type { HomeEmptyState } from "@/lib/agent/home-empty";
+import { importDoneCount, type HomeEmptyState } from "@/lib/agent/home-empty";
 import {
   Badge, Button, ButtonLink, Callout, Card, cn, Field, IconArrowRight, IconEdit, IconFile, IconRefresh, IconSend, Input,
   SectionLabel, Spinner, StatusChip, Textarea, type StatusKey,
@@ -81,7 +82,10 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // 側邊欄「問 Agent」等入口帶 ?focus=agent 進來時，直接把游標放進輸入框
-  const focusAgent = useSearchParams().get("focus") === "agent";
+  const searchParams = useSearchParams();
+  const focusAgent = searchParams.get("focus") === "agent";
+  // 匯入完成導回首頁（/dashboard?from=import&created=N）：顯示不呼叫 AI 的訊息
+  const importDone = importDoneCount(searchParams.get("from"), searchParams.get("created"));
 
   useEffect(() => { if (focusAgent) inputRef.current?.focus(); }, [focusAgent]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns, busy]);
@@ -131,6 +135,7 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
   return (
     <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", empty ? "pt-[12vh]" : "min-h-[calc(100vh-3rem)] pt-6")}>
       {empty && <h2 className="mb-4 text-display font-semibold text-text">{greeting}</h2>}
+      {importDone !== null && <div className={empty ? "mb-4" : "mb-5"}><ImportDoneNotice count={importDone} onCreateEvent={openCreateEvent} /></div>}
 
       {!empty && (
         <ol className="flex-1 space-y-5 pb-6">
@@ -388,29 +393,11 @@ function DraftCard({ draft: initial }: { draft: DraftCardData }) {
   );
 }
 
-// 首頁空狀態入口：廠商名單空 → 匯入資料；活動紀錄空 → 建立活動；都有資料就不顯示
+// 首頁新使用者引導：活動紀錄、廠商名單空的時候，在輸入框下方顯示引導卡（M6）
 function EmptyStateEntries({ emptyState, onCreateEvent }: { emptyState: Promise<HomeEmptyState>; onCreateEvent: () => void }) {
-  const { showImport, showCreateEvent } = use(emptyState);
-  if (!showImport && !showCreateEvent) return null;
-  return (
-    <Card className="mb-6">
-      <p className="border-b border-border px-4 py-2.5 text-body font-semibold text-text">先把資料準備好</p>
-      <ul className="divide-y divide-border text-table">
-        {showImport && (
-          <li className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <span className="flex-1 text-text-muted">廠商名單還是空的。把以前的廠商資料匯進來，Agent 才能幫你寫信。</span>
-            <ButtonLink href="/import" variant="primary" size="sm">匯入資料</ButtonLink>
-          </li>
-        )}
-        {showCreateEvent && (
-          <li className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <span className="flex-1 text-text-muted">活動紀錄還是空的。上傳企劃書建立這學期的活動。</span>
-            <Button variant="primary" size="sm" onClick={onCreateEvent}>建立活動</Button>
-          </li>
-        )}
-      </ul>
-    </Card>
-  );
+  const state = use(emptyState);
+  if (!state.showImport && !state.showCreateEvent) return null;
+  return <div className="mb-6"><GuideCards state={state} onCreateEvent={onCreateEvent} /></div>;
 }
 
 /** 確認卡外框：標頭（標題＋狀態）＋內容＋底部按鈕列 */

@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { IconHome, PageHeader } from "@/components/ui";
 import { homeEmptyState, NO_EMPTY_STATE, type HomeEmptyState } from "@/lib/agent/home-empty";
+import { readImportSkippedSafe } from "@/lib/agent/import-skipped";
 import { getDb } from "@/lib/db";
 import { listEvents, type Lead } from "@/lib/events/service";
 import { loadVendors } from "@/lib/mail-drafts/service";
@@ -22,11 +23,12 @@ function greetingFor(now: Date): string {
 
 /** 廠商名單、活動紀錄是不是空的（首頁空狀態入口）。讀不到就當作不知道，不顯示入口。不會 reject。 */
 async function emptyStateFor(lead: Lead): Promise<HomeEmptyState> {
-  const [vendors, events] = await Promise.all([
+  const [vendors, events, importSkipped] = await Promise.all([
     loadVendors(lead).catch(() => null),
     listEvents(lead).catch(() => null),
+    readImportSkippedSafe(getDb(), lead.clubId),
   ]);
-  return vendors === null && events === null ? NO_EMPTY_STATE : homeEmptyState(vendors, events);
+  return vendors === null && events === null ? NO_EMPTY_STATE : homeEmptyState(vendors, events, importSkipped);
 }
 
 async function Home() {
