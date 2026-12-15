@@ -100,6 +100,17 @@ describe("失敗重試", () => {
   });
 });
 
+describe("取消（F2）", () => {
+  it("按取消後，剩下的批次不跑、維持 pending；已完成的保留", async () => {
+    const batches = splitBatches([{ rows: Array.from({ length: 150 }, (_, i) => i) }]);
+    let ran = 0;
+    let cancel = false;
+    const state = await runBatches(batches, async () => { ran++; if (ran === 1) cancel = true; return "ok"; }, { shouldStop: () => cancel });
+    assert.equal(ran, 1);
+    assert.deepEqual(state.statuses, ["done", "pending", "pending"]);
+  });
+});
+
 describe("預估剩餘時間（P1）", () => {
   it("用已完成批次的平均時間 × 還沒跑的批次數", async () => {
     const batches = splitBatches([{ rows: rows(396) }]);

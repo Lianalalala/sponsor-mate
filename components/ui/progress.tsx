@@ -34,14 +34,26 @@ export interface StepItem {
 }
 
 /** 步驟列：完成的打勾、目前的玫瑰色、還沒到的灰色 */
-export function Stepper({ steps, current, className }: { steps: StepItem[]; current: number; className?: string }) {
+export function Stepper({
+  steps,
+  current,
+  className,
+  onSelect,
+}: {
+  steps: StepItem[];
+  current: number;
+  className?: string;
+  /** 已完成的步驟可以點回去時才傳（例如匯入還沒開始寫入）；回傳 false 的步驟不能點 */
+  onSelect?: { canSelect: (index: number) => boolean; select: (index: number) => void };
+}) {
   return (
     <ol className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-table", className)}>
       {steps.map((s, i) => {
         const done = i < current;
         const active = i === current;
-        return (
-          <li key={s.label} className="flex items-center gap-2" aria-current={active ? "step" : undefined}>
+        const clickable = done && onSelect?.canSelect(i);
+        const inner = (
+          <>
             <span
               className={cn(
                 "flex size-5 items-center justify-center rounded-full text-caption font-semibold tabular-nums",
@@ -52,7 +64,16 @@ export function Stepper({ steps, current, className }: { steps: StepItem[]; curr
             >
               {done ? <IconCheck size={12} /> : i + 1}
             </span>
-            <span className={cn(active ? "font-medium text-text" : done ? "text-text-muted" : "text-text-faint")}>{s.label}</span>
+            <span className={cn(active ? "font-medium text-text" : done ? "text-text-muted" : "text-text-faint", clickable && "underline-offset-2 group-hover:text-text group-hover:underline")}>{s.label}</span>
+          </>
+        );
+        return (
+          <li key={s.label} className="flex items-center gap-2" aria-current={active ? "step" : undefined}>
+            {clickable ? (
+              <button type="button" className="group flex items-center gap-2 rounded-control focus-visible:outline-2 focus-visible:outline-rose" onClick={() => onSelect!.select(i)} aria-label={`回到「${s.label}」`}>
+                {inner}
+              </button>
+            ) : inner}
             {i < steps.length - 1 && <span aria-hidden="true" className="mx-1 h-px w-6 bg-border-strong" />}
           </li>
         );

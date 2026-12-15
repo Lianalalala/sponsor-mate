@@ -191,11 +191,14 @@ export default function DuplicateStep({
   blockers,
   onSubmit,
   onSkip,
+  onBack,
 }: {
   groups: PendingGroup[];
   blockers: GroupBlocker[];
   onSubmit: (decisions: Record<string, GroupDecision>) => void;
   onSkip: () => void;
+  /** 「上一步」回整理結果摘要（不重做已寫入的部分） */
+  onBack?: () => void;
 }) {
   const [decisions, setDecisions] = useState<Record<string, GroupDecision>>({});
   const decisionOf = (group: PendingGroup): GroupDecision => decisions[group.signature] ?? { kind: "skip" };
@@ -254,6 +257,7 @@ export default function DuplicateStep({
         >
           寫入
         </Button>
+        {onBack && <Button variant="ghost" onClick={onBack}>上一步</Button>}
         <Button variant="ghost" onClick={onSkip}>全部略過，之後再處理</Button>
         {incomplete > 0 && <p className="text-table text-red-fg">還有 {incomplete} 組要選合併後的值或併進哪一家</p>}
         {incomplete === 0 && chosen === 0 && <p className={`text-table ${muted}`}>還沒有選任何一組</p>}

@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { Button, ButtonLink, Callout, IconCheck, ProgressBar, SectionLabel, Spinner, StepList } from "@/components/ui";
 import { progressText, type BatchProgress } from "@/lib/import/batches";
+import { failedRowsText } from "@/lib/import/sheet-groups";
 import { importDoneHref } from "@/lib/import/result-link";
 
 import { alertBox, muted, textLink } from "./ui";
@@ -21,8 +22,9 @@ const PHASE_LABELS: Record<WaitPhase, string> = {
 };
 
 /**
- * 第 3 步等待頁（M4）：整理這一段依「整理好的批次」算進度（已整理 150／396 列），
- * 寫入這一段分好幾批時顯示「已寫入 X／Y 列」；其他步驟完成的打勾。
+ * 第 3 步等待頁（M4；F2）：只顯示「已整理 150／396 列」、進度條、預估剩餘時間，不提批次（內部照樣每批 50 列）。
+ * 寫入這一段分好幾次時顯示「已寫入 X／Y 列」；其他步驟完成的打勾。
+ * 還沒開始寫入可以取消（回到確認欄位）；開始寫入後按鈕停用並說明原因。
  */
 export function WaitView({
   title,
@@ -31,29 +33,28 @@ export function WaitView({
   progress,
   eta,
   write,
+  onCancel,
 }: {
   title: string;
   firstStep: "讀取檔案" | "讀取暫存資料";
   phase: WaitPhase;
-  progress: Pick<BatchProgress, "doneRows" | "totalRows" | "doneBatches" | "totalBatches">;
+  progress: Pick<BatchProgress, "doneRows" | "totalRows">;
   eta: string | null;
   write: { done: number; total: number; chunks: number } | null;
+  /** 沒傳＝這個流程不能取消 */
+  onCancel?: () => void;
 }) {
   const current = PHASES.indexOf(phase) + 1;
   const steps = [{ label: firstStep }, ...PHASES.map((p) => ({ label: PHASE_LABELS[p] }))];
   const writing = phase === "write" && write && write.chunks > 1;
+  const cancellable = phase === "wash";
   return (
     <section className="mt-5 rounded-card border border-border bg-canvas px-5 py-5" aria-live="polite">
       <h2 className="text-title font-semibold text-text">{title}</h2>
       <div className="mt-4">
-        <div className="flex items-baseline justify-between gap-4 text-table">
-          <p className="font-medium tabular-nums text-text">
-            {writing ? `已寫入 ${write.done}／${write.total} 列` : progressText(progress)}
-          </p>
-          <p className="tabular-nums text-text-muted">
-            {writing ? `第 ${Math.min(write.chunks, Math.ceil((write.done + 1) / 500))}／${write.chunks} 批` : phase === "wash" ? `第 ${Math.min(progress.doneBatches + 1, progress.totalBatches)}／${progress.totalBatches} 批・每批 50 列` : ""}
-          </p>
-        </div>
+        <p className="text-table font-medium tabular-nums text-text">
+          {writing ? `已寫入 ${write.done}／${write.total} 列` : progressText(progress)}
+        </p>
         <ProgressBar
           className="mt-2"
           label={writing ? "寫入進度" : "整理進度"}
@@ -63,39 +64,44 @@ export function WaitView({
         {phase === "wash" && eta && <p className="mt-1.5 text-caption text-text-muted">{eta}</p>}
       </div>
       <StepList className="mt-5" steps={steps} current={current} />
-      <p className={`mt-5 text-table ${muted}`}>整理中請不要關閉這個頁面</p>
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        {onCancel && (
+          <Button variant="ghost" size="sm" disabled={!cancellable} onClick={onCancel}>取消</Button>
+        )}
+        <p className={`text-table ${muted}`}>
+          {onCancel && !cancellable ? "已經開始寫入社團資料庫，不能取消，請等它完成（不要關閉這個頁面）。" : "整理中請不要關閉這個頁面"}
+          {onCancel && cancellable && "；按「取消」會回到確認欄位，還沒寫入任何資料。"}
+        </p>
+      </div>
     </section>
   );
 }
 
-/** 整理完有批次失敗（已經自動重試過一次）：列出哪幾列沒整理好，可以只重試那幾批 */
+/** 整理完有些列沒整理好（已經自動重試過一次）：說哪幾列，可以只重試那幾列（F2：不提批次） */
 export function WashFailedView({
   failed,
   doneRows,
   onRetry,
   onContinue,
+  onBack,
 }: {
   failed: { index: number; first: number; last: number; source: string }[];
   doneRows: number;
   onRetry: () => void;
   onContinue: () => void;
+  onBack: () => void;
 }) {
   const rows = failed.reduce((n, b) => n + b.last - b.first + 1, 0);
+  const multiple = new Set(failed.map((b) => b.source)).size > 1;
   return (
     <section className="mt-5 rounded-card border border-border bg-canvas px-5 py-5">
-      <h2 className="text-title font-semibold text-text">有 {failed.length} 批沒整理好（共 {rows} 列）</h2>
+      <h2 className="text-title font-semibold text-text">{failedRowsText(failed, multiple)}</h2>
       <p className={`mt-1 text-body ${muted}`}>
-        已經自動重試過一次。其他 {doneRows} 列已整理好，重試時不會重做。
+        已經自動重試過一次。其他 {doneRows} 列已整理好，重試時不會重做。還沒有寫入任何資料。
       </p>
-      <ul className="mt-3 space-y-1 text-table text-text">
-        {failed.map((b) => (
-          <li key={b.index}>
-            第 {b.index + 1} 批：第 {b.first}–{b.last} 列<span className="ml-2 text-text-muted">{b.source}</span>
-          </li>
-        ))}
-      </ul>
       <div className="mt-5 flex flex-wrap gap-2">
-        <Button variant="primary" onClick={onRetry}>只重試這 {failed.length} 批</Button>
+        <Button variant="ghost" onClick={onBack}>上一步</Button>
+        <Button variant="primary" onClick={onRetry}>重試這 {rows} 列</Button>
         <Button onClick={onContinue}>先寫入整理好的列</Button>
       </div>
       <p className={`mt-3 text-table ${muted}`}>選「先寫入」的話，沒整理好的列會留在舊資料封存區「整理失敗」，之後可以從這一頁上方的提示重新整理。</p>

@@ -101,6 +101,8 @@ export async function runBatches<R, T>(
     retries?: number;
     now?: () => number;
     onUpdate?: (state: BatchRunState<T>) => void;
+    /** 使用者按「取消」（還沒開始寫入）：每一批開始前檢查，回 true 就停下，剩下的維持 pending（F2） */
+    shouldStop?: () => boolean;
   } = {},
 ): Promise<BatchRunState<T>> {
   const { retries = AUTO_RETRIES, now = Date.now, onUpdate } = options;
@@ -118,6 +120,7 @@ export async function runBatches<R, T>(
   for (const batch of batches) {
     const i = batch.index;
     if (state.statuses[i] === "done") continue;
+    if (options.shouldStop?.()) break;
     update(i, "running", null, null);
     let ok = false;
     for (let attempt = 0; attempt <= retries && !ok; attempt++) {

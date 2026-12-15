@@ -188,6 +188,11 @@ export const SHEET: AnalyzedSheet = {
   aiAvailable: true,
 };
 
+/** 同一個檔案的第二個分頁：113 學年（欄位跟 112 學年一樣，合成一組） */
+export const SHEET_113: AnalyzedSheet = { ...SHEET, sheetName: "113 學年", source: "歷屆廠商名單.xlsx・113 學年", rows: SHEET.rows.slice(0, 87) };
+/** 範例分頁：預設不勾 */
+export const SHEET_EXAMPLE: AnalyzedSheet = { ...SHEET, sheetName: "example", source: "歷屆廠商名單.xlsx・example", rows: SHEET.rows.slice(0, 2) };
+
 export const IMPORT_HISTORY: ImportHistoryRow[] = [
   { batchId: "b3", createdAt: "12/15 14:32", source: "歷屆廠商名單.xlsx・112 學年", requester: "王小明", rows: "396", created: "128", archived: "41", status: "import_running" },
   { batchId: "b2", createdAt: "12/10 21:05", source: "111 學年招商紀錄.csv", requester: "王小明", rows: "84", created: "37", archived: "6", status: "import_review" },

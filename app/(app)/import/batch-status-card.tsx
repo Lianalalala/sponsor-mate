@@ -8,7 +8,7 @@ import { useState, useTransition } from "react";
 
 import { Button, Callout } from "@/components/ui";
 
-type Outcome =
+export type Outcome =
   | { kind: "idle" }
   | { kind: "none" }
   | { kind: "all"; vendors: number }
@@ -19,19 +19,24 @@ export default function BatchStatusCard({
   batchId,
   title,
   body,
+  demo,
 }: {
   batchId: string;
   title: string;
   body: string;
+  /** 只給 /dev/preview：固定顯示某個結果，按鈕不送出 */
+  demo?: { outcome: Outcome; onAction: () => void };
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<"check" | "keep" | "resume" | null>(null);
-  const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
+  const [state, setOutcome] = useState<Outcome>({ kind: "idle" });
+  const outcome = demo?.outcome ?? state;
   const [refreshing, startTransition] = useTransition();
 
-  const refresh = () => startTransition(() => router.refresh());
+  const refresh = () => (demo ? demo.onAction() : startTransition(() => router.refresh()));
 
   async function send(action: "check" | "keep" | "resume") {
+    if (demo) return demo.onAction();
     setBusy(action);
     try {
       let response: Response;
