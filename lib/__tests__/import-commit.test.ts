@@ -88,6 +88,7 @@ function fakeSheet(tables: Tables, failAt?: { step: "append_vendors" | "append_s
 function fakeStore(reserveResult?: BatchReservation, options: { mappings?: Record<string, unknown>; failAdvance?: ImportBatchStep } = {}) {
   const log: string[] = [];
   const reserved: ReserveInput[] = [];
+  const completed: unknown[] = [];
   const store: BatchStore = {
     mappingsOf: async () => options.mappings ?? {},
     reserve: async (input) => {
@@ -99,10 +100,10 @@ function fakeStore(reserveResult?: BatchReservation, options: { mappings?: Recor
       if (options.failAdvance === step) throw new Error("db down");
       log.push(`advance ${step}`);
     },
-    complete: async () => { log.push("complete"); },
+    complete: async (_id, counts) => { completed.push(counts); log.push("complete"); },
     markNeedsReview: async (_id, reason) => { log.push(`review ${reason}`); },
   };
-  return { store, log, reserved };
+  return { store, log, reserved, completed };
 }
 
 function deps(client: ImportWriteClient, store: BatchStore, overrides: Partial<CommitDeps> = {}): CommitDeps {
@@ -149,12 +150,17 @@ describe("匯入寫入：上傳（第 3 步）", () => {
   it("可確定的列寫進廠商名單、每一列在封存區留底；只寫廠商與封存區，不寫活動與往來紀錄", async () => {
     const tables = emptyTables();
     const sheet = fakeSheet(tables);
-    const { store, log, reserved } = fakeStore();
+    const { store, log, reserved, completed } = fakeStore();
     const res = await result(await handleImportCommit(post(uploadBody()), deps(sheet.client, store)));
     assert.equal(res.status, 200);
     assert.deepEqual(sheet.writes, ["append vendors", "append staging"]);
     assert.deepEqual(log, ["reserve upload 5", "advance vendors_create", "advance vendors_update", "advance staging", "complete"]);
     assert.deepEqual(reserved[0].columnMapping, [MAP]);
+    // M5：匯入紀錄只存檔名和結果數字
+    assert.equal(reserved[0].sourceName, "old.xlsx");
+    const counts = completed[0] as Record<string, number>;
+    assert.deepEqual(Object.keys(counts).sort(), ["archivedRows", "totalRows", "vendorsCreated", "vendorsUpdated"]);
+    assert.ok(Object.values(counts).every((n) => Number.isInteger(n)));
     assert.equal(tables.events.length, 2);
     assert.equal(tables.records.length, 2);
     assert.deepEqual(tables.vendors.slice(2).map((row) => row[1]), ["全家", "萊爾富"]);

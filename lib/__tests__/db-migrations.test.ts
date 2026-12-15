@@ -171,3 +171,36 @@ describe("匯入批次種類（011，D-041）", () => {
     assert.match(sql, /drop column "kind"/);
   });
 });
+
+describe("匯入紀錄欄位（101，M5）", () => {
+  it("source_name、result_counts 可為空；檔名有長度上限、結果是 JSON 物件", async () => {
+    const sql = (await migrationSql(migrations["2026-12-16-101-import-batch-meta"], "up")).join("\n");
+    assert.match(sql, /add column "source_name" text/);
+    assert.match(sql, /add column "result_counts" jsonb/);
+    assert.doesNotMatch(sql, /"source_name" text[^,\n]*not null/);
+    assert.match(sql, /length\(source_name\) <= 300/);
+    assert.match(sql, /jsonb_typeof\(result_counts\) = 'object'/);
+  });
+
+  it("檔名建立後不能改；結果數字只能在標成完成時寫一次", async () => {
+    const sql = (await migrationSql(migrations["2026-12-16-101-import-batch-meta"], "up")).join("\n");
+    assert.match(sql, /import_batch_source_name_fixed/);
+    assert.match(sql, /old\.result_counts is null and old\.status = 'in_progress' and new\.status = 'completed'/);
+  });
+
+  it("down 拿掉兩個欄位和 trigger", async () => {
+    const sql = (await migrationSql(migrations["2026-12-16-101-import-batch-meta"], "down")).join("\n");
+    assert.match(sql, /drop trigger import_batch_meta_guard/);
+    assert.match(sql, /drop column "result_counts"/);
+    assert.match(sql, /drop column "source_name"/);
+  });
+});
+
+describe("略過匯入（102，M5）", () => {
+  it("club.import_skipped_at 是可為空的 timestamptz；down 會拿掉", async () => {
+    const up = (await migrationSql(migrations["2026-12-16-102-club-import-skipped"], "up")).join("\n");
+    assert.match(up, /alter table "club" add column "import_skipped_at" timestamptz$/m);
+    const down = (await migrationSql(migrations["2026-12-16-102-club-import-skipped"], "down")).join("\n");
+    assert.match(down, /alter table "club" drop column "import_skipped_at"/);
+  });
+});

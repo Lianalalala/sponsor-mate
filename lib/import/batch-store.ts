@@ -10,6 +10,7 @@ import type { Kysely, Updateable } from "kysely";
 
 import type { Database, ImportBatchKind, ImportBatchStep } from "../db/index.ts";
 import { assertPrLead, inTransaction, lockClub, type Trx } from "../provisioning/store.ts";
+import type { ImportResultCounts } from "./history.ts";
 
 export type BatchReservation =
   | { status: "reserved"; id: string }
@@ -25,7 +26,8 @@ export interface BatchStore {
   mappingsOf(batchIds: string[]): Promise<Record<string, unknown>>;
   reserve(input: ReserveInput): Promise<BatchReservation>;
   advance(id: string, step: ImportBatchStep): Promise<void>;
-  complete(id: string): Promise<void>;
+  /** counts：完成時的結果數字（只有數字，存進 result_counts；M5） */
+  complete(id: string, counts?: ImportResultCounts): Promise<void>;
   markNeedsReview(id: string, reason: string): Promise<void>;
 }
 
@@ -37,6 +39,8 @@ export interface ReserveInput {
   kind?: ImportBatchKind;
   /** 上傳時每個來源的欄位對應（只有欄位名稱和去處） */
   columnMapping?: unknown;
+  /** 來自哪些檔案（只有檔名，不存內容；M5） */
+  sourceName?: string | null;
 }
 
 const MAX_MAPPING_BYTES = 60000;
@@ -79,13 +83,14 @@ export function dbBatchStore(db: Kysely<Database>, userId: string, clubId: strin
   }
 
   return {
-    async reserve({ batchId, spreadsheetId, rowCount, kind = "upload", columnMapping = null }) {
+    async reserve({ batchId, spreadsheetId, rowCount, kind = "upload", columnMapping = null, sourceName = null }) {
       const mappingJson = columnMapping === null ? null : JSON.stringify(columnMapping);
       if (!BATCH_ID.test(batchId) || !SHEET_ID.test(spreadsheetId) ||
         !Number.isInteger(rowCount) || rowCount < 1 || rowCount > 500 ||
         (kind !== "upload" && kind !== "staging") ||
         (kind === "upload" && mappingJson === null) ||
-        (mappingJson !== null && (!Array.isArray(columnMapping) || mappingJson.length > MAX_MAPPING_BYTES))) {
+        (mappingJson !== null && (!Array.isArray(columnMapping) || mappingJson.length > MAX_MAPPING_BYTES)) ||
+        (sourceName !== null && (typeof sourceName !== "string" || sourceName.trim() === "" || sourceName.length > 300))) {
         throw new BatchStoreError("invalid_input");
       }
       return inTransaction(db, async (trx): Promise<BatchReservation> => {
@@ -113,7 +118,7 @@ export function dbBatchStore(db: Kysely<Database>, userId: string, clubId: strin
           .insertInto("import_batch")
           .values({
             club_id: clubId, batch_id: batchId, spreadsheet_id: spreadsheetId, row_count: rowCount, requested_by: userId,
-            kind, column_mapping: mappingJson,
+            kind, column_mapping: mappingJson, source_name: sourceName,
           })
           .returning("id")
           .executeTakeFirstOrThrow();
@@ -136,7 +141,16 @@ export function dbBatchStore(db: Kysely<Database>, userId: string, clubId: strin
 
     advance: (id, step) => updateActive(id, { step }),
 
-    complete: (id) => updateActive(id, { status: "completed", completed_at: new Date() }),
+    complete: (id, counts) => {
+      if (counts !== undefined && !Object.values(counts).every((n) => Number.isSafeInteger(n) && n >= 0)) {
+        throw new BatchStoreError("invalid_input");
+      }
+      return updateActive(id, {
+        status: "completed",
+        completed_at: new Date(),
+        ...(counts ? { result_counts: JSON.stringify(counts) } : {}),
+      });
+    },
 
     async markNeedsReview(id, reason) {
       if (!REASON.test(reason)) throw new BatchStoreError("invalid_input");

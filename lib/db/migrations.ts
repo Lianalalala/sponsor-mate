@@ -958,4 +958,62 @@ $$`.execute(db);
       await db.schema.alterTable("import_batch").dropColumn("kind").execute();
     },
   },
+  // ---- A 線（匯入舊資料，M5）：2026-12-16-1xx ----
+  // 匯入紀錄分頁要顯示檔名和結果數字：
+  // - source_name：這批來自哪些檔案（只有檔名，例如「歷屆廠商.xlsx、113 學年.csv」；不存檔案內容）。建立後不能改
+  // - result_counts：寫入完成時的結果數字（新增幾家、更新幾家、留在封存區幾列…，只有數字）。只能在標成完成的那一次寫入
+  // 舊批次兩個都是 null，畫面顯示「—」。
+  "2026-12-16-101-import-batch-meta": {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable("import_batch").addColumn("source_name", "text").execute();
+      await db.schema.alterTable("import_batch").addColumn("result_counts", "jsonb").execute();
+      await db.schema
+        .alterTable("import_batch")
+        .addCheckConstraint(
+          "import_batch_source_name_format",
+          sql`source_name is null or (btrim(source_name) <> '' and length(source_name) <= 300)`,
+        )
+        .execute();
+      await db.schema
+        .alterTable("import_batch")
+        .addCheckConstraint(
+          "import_batch_result_counts_shape",
+          sql`result_counts is null or (jsonb_typeof(result_counts) = 'object' and pg_column_size(result_counts) <= 2048)`,
+        )
+        .execute();
+      await sql`
+create function import_batch_meta_guard() returns trigger language plpgsql as $$
+begin
+  if new.source_name is distinct from old.source_name then
+    raise exception 'import batch source name cannot change'
+      using errcode = 'check_violation', constraint = 'import_batch_source_name_fixed';
+  end if;
+  if new.result_counts is distinct from old.result_counts
+     and not (old.result_counts is null and old.status = 'in_progress' and new.status = 'completed') then
+    raise exception 'import batch result counts only set on completion'
+      using errcode = 'check_violation', constraint = 'import_batch_result_counts_on_complete';
+  end if;
+  return new;
+end
+$$`.execute(db);
+      await sql`create trigger import_batch_meta_guard before update on import_batch for each row execute function import_batch_meta_guard()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await sql`drop trigger import_batch_meta_guard on import_batch`.execute(db);
+      await sql`drop function import_batch_meta_guard()`.execute(db);
+      await db.schema.alterTable("import_batch").dropColumn("result_counts").execute();
+      await db.schema.alterTable("import_batch").dropColumn("source_name").execute();
+    },
+  },
+  // 社團選了「沒有舊資料，略過」匯入的時間（M5）；null＝沒有略過。首頁（B 線 M6）讀這欄決定匯入卡怎麼顯示。
+  "2026-12-16-102-club-import-skipped": {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable("club").addColumn("import_skipped_at", "timestamptz").execute();
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.alterTable("club").dropColumn("import_skipped_at").execute();
+    },
+  },
 };

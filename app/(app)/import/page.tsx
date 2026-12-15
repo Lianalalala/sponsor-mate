@@ -7,8 +7,11 @@ import { Suspense } from "react";
 import { Callout, PageBody, PageHeader } from "@/components/ui";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { checkImportAccess } from "@/lib/current-member";
+import { getDb, isDatabaseConfigured } from "@/lib/db";
 import { openClubSheet } from "@/lib/import/club-sheet";
+import { activeImportBatch, activeNoticeOf, listImportHistory, type ActiveBatch, type ImportHistoryRow } from "@/lib/import/history";
 
+import ImportTabs from "./import-tabs";
 import ImportWorkspace from "./import-workspace";
 
 export const metadata: Metadata = {
@@ -40,7 +43,24 @@ async function ImportGate() {
     return <Callout tone="error">暫時無法連到社團資料庫，請稍後重新整理。</Callout>;
   }
   if (!ready) return <Callout tone="info">尚無可使用的社團資料庫，請先由公關長完成設定。</Callout>;
-  return <ImportWorkspace />;
+
+  // 匯入紀錄＋有沒有寫入中／待核對的批次（重新整理後也要看得到，不能讓人以為沒事又重送）
+  let history: ImportHistoryRow[] | null = null;
+  let active: ActiveBatch | null = null;
+  if (isDatabaseConfigured()) {
+    try {
+      const db = getDb();
+      [history, active] = await Promise.all([listImportHistory(db, access.user.clubId), activeImportBatch(db, access.user.clubId)]);
+    } catch {
+      console.error("import page: 讀取匯入紀錄失敗");
+      history = null;
+    }
+  }
+  return (
+    <ImportTabs history={history} notice={activeNoticeOf(active)}>
+      <ImportWorkspace blocked={active !== null} />
+    </ImportTabs>
+  );
 }
 
 export default function ImportPage() {

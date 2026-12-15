@@ -27,6 +27,7 @@ import { VENDOR_COLUMNS, type SheetRow, type VendorColumn } from "../washing/wri
 import type { BatchStore } from "./batch-store.ts";
 import { MERGE_FIELDS, type ImportExistingVendor } from "./classify.ts";
 import { isValidSourceMap, type SourceMap } from "./column-map.ts";
+import { resultCountsOf, sourceNameOf } from "./history.ts";
 import { mapFor, readPending, type PendingData } from "./pending.ts";
 import { candidateFromStaging, type PendingKind } from "./staging-row.ts";
 import {
@@ -439,7 +440,7 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     spreadsheetId,
     rowCount: built.rowCount,
     kind: input.mode,
-    ...(input.mode === "upload" ? { columnMapping: input.sources } : {}),
+    ...(input.mode === "upload" ? { columnMapping: input.sources, sourceName: sourceNameOf(input.sources) } : {}),
   });
   if (reservation.status === "already_done") return fail(409, "already_done", "這批資料已經寫入過了，不會重複寫入。");
   if (reservation.status === "sheet_changed") {
@@ -531,7 +532,7 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     }
   }
   try {
-    await store.complete(batchRowId);
+    await store.complete(batchRowId, resultCountsOf(built.summary));
   } catch {
     return stop("complete_unrecorded");
   }
