@@ -3,10 +3,14 @@ import { Suspense } from "react";
 
 import { ButtonLink, Callout, Card, CardHeader, EmptyState, IconEvent, IconMail, IconPlus, PageBody, PageHeader, SectionLabel } from "@/components/ui";
 
+import { getDb } from "@/lib/db";
+import { aggregateEventProgress, type EventProgress } from "@/lib/event-progress/aggregate";
+import { loadSentLinks } from "@/lib/event-progress/db";
 import { EventError, listEvents, type EventRow } from "@/lib/events/service";
 
 import { requireRole } from "../require-role";
 import { CreateEventForm, EditEvent, StatusSelect } from "./event-controls";
+import { EventProgressBar } from "./event-progress";
 import { PageSkeleton } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "活動", robots: { index: false } };
@@ -24,6 +28,7 @@ async function Activities() {
     error = e instanceof EventError ? e.message : "暫時讀不到活動，請稍後重新整理。";
   }
   const current = events.filter((e) => e.status !== "歷史");
+  const progress = await loadProgress(user.clubId, current.map((e) => e.id));
   const past = events.filter((e) => e.status === "歷史");
 
   return (
@@ -59,6 +64,7 @@ async function Activities() {
                       </>
                     )}
                   </p>
+                  <EventProgressBar progress={progress.get(event.id)} />
                 </div>
                 <ButtonLink href={`/mail?event=${encodeURIComponent(event.id)}`} size="sm" icon={<IconMail />}>
                   邀約信
@@ -91,6 +97,20 @@ async function Activities() {
     </PageBody>
     </>
   );
+}
+
+/**
+ * 招商進度（M12）：目前讀得到「已寄出」；分配資料（B 線 vendor_assignment）在 M13 合併後補進 assignments。
+ * 讀取失敗就不顯示進度條，不影響活動列表。
+ */
+async function loadProgress(clubId: string, eventIds: string[]): Promise<Map<string, EventProgress>> {
+  if (eventIds.length === 0) return new Map();
+  try {
+    const sent = await loadSentLinks(getDb(), clubId);
+    return new Map(aggregateEventProgress({ eventIds, sent }).map((p) => [p.eventId, p]));
+  } catch {
+    return new Map();
+  }
 }
 
 export default function Page() {

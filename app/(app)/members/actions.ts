@@ -39,9 +39,15 @@ export async function removeMemberAction(form: FormData): Promise<void> {
   revalidatePath("/members");
 }
 
-export async function setMembersCanSendAction(form: FormData): Promise<void> {
+/** 組員可自行寄信（D-034）。回傳結果給開關顯示 Toast；只有公關長能改，伺服器端再檢查一次 */
+export async function setMembersCanSendAction(value: boolean): Promise<{ ok: boolean; value?: boolean }> {
   const me = await lead();
-  if (!me) return;
-  await setMembersCanSend(getDb(), me.clubId, form.get("value") === "on");
+  if (!me) return { ok: false };
+  try {
+    await setMembersCanSend(getDb(), me.clubId, value);
+  } catch {
+    return { ok: false };
+  }
   revalidatePath("/members");
+  return { ok: true, value };
 }

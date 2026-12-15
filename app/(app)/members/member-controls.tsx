@@ -3,7 +3,7 @@
 import { useActionState, useState, useTransition } from "react";
 
 import { Button, Callout, IconPlus, Input } from "@/components/ui";
-import { Switch } from "@/components/ui/client";
+import { ConfirmDialog, Switch, useToast } from "@/components/ui/client";
 
 import { inviteFromMembersAction, removeMemberAction, setMembersCanSendAction } from "./actions";
 
@@ -62,46 +62,60 @@ export function RemoveButton({ email }: { email: string }) {
   );
 }
 
-/** D-034：開放組員自己審核並寄信，預設關；打開時要再確認一次，關閉直接送出 */
+const SEND_COPY = {
+  on: "開：組員寫好信可以直接寄出（每封仍要組員逐封確認，並通過寄前檢核）。",
+  off: "關：組員寫好信要送公關長審核，核准後才寄出。",
+};
+
+/**
+ * D-034「組員可自行寄信」開關（M11）：左邊名稱＋一句說明，右邊 Switch。
+ * 切換時先跳確認（開、關都要確認），成功後 Toast；畫面在伺服器回覆前就先顯示新狀態，失敗會換回來。
+ */
 export function SendSwitch({ on }: { on: boolean }) {
-  const [asking, setAsking] = useState(false);
+  const [pendingValue, setPendingValue] = useState<boolean | null>(null);
+  const [optimistic, setOptimistic] = useState<boolean | null>(null);
   const [saving, startSaving] = useTransition();
+  const { toast } = useToast();
+  const checked = optimistic ?? on;
+
+  function confirm() {
+    const next = pendingValue;
+    if (next === null) return;
+    startSaving(async () => {
+      setOptimistic(next);
+      const result = await setMembersCanSendAction(next);
+      setPendingValue(null);
+      if (result.ok) {
+        toast({ title: next ? "已開放組員自行寄信" : "已改回由公關長審核", description: next ? SEND_COPY.on : SEND_COPY.off });
+      } else {
+        setOptimistic(null);
+        toast({ tone: "error", title: "設定沒有儲存", description: "請重新整理頁面後再試一次。" });
+      }
+    });
+  }
+
   return (
     <div>
       <Switch
-        checked={on || asking}
+        checked={checked}
         disabled={saving}
-        label="開放組員自己審核並寄信"
-        description={on ? "目前開放：組員核准自己的信後就能寄出，每封仍要逐封確認。" : "目前關閉：組員的信要送給公關長審核。"}
-        onChange={(next) => {
-          if (next) {
-            setAsking(true);
-            return;
-          }
-          if (!on) {
-            setAsking(false);
-            return;
-          }
-          startSaving(() => setMembersCanSendAction(new FormData()));
-        }}
+        label="組員可自行寄信"
+        description={checked ? SEND_COPY.on : SEND_COPY.off}
+        onChange={(next) => setPendingValue(next)}
       />
-      {asking && !on && (
-        <form action={setMembersCanSendAction} className="mt-3">
-          <input type="hidden" name="value" value="on" />
-          <Callout
-            tone="warning"
-            title="開放後，組員寄出的信不會再經過你審核"
-            action={
-              <div className="flex gap-1.5">
-                <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>取消</Button>
-                <Button type="submit" variant="primary" size="sm">確定開放</Button>
-              </div>
-            }
-          >
-            只靠寄前檢核和組員自己逐封確認。確定要開放嗎？
-          </Callout>
-        </form>
-      )}
+      <ConfirmDialog
+        open={pendingValue !== null}
+        onClose={() => { if (!saving) setPendingValue(null); }}
+        onConfirm={confirm}
+        busy={saving}
+        title={pendingValue ? "開放組員自行寄信？" : "改回由公關長審核？"}
+        description={
+          pendingValue
+            ? "開放後，組員寄出的信不會再經過你審核，只靠寄前檢核和組員自己逐封確認。"
+            : "關閉後，組員寫好的信要送給你審核，你核准後才會寄出。"
+        }
+        confirmLabel={pendingValue ? "確定開放" : "確定關閉"}
+      />
     </div>
   );
 }
