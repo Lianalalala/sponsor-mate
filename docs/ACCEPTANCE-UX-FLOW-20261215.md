@@ -20,7 +20,7 @@
 | M10 Landing 頁 | ✅（1 項 ⚠️） | P0 | b3223aa | 已登入狀態沒有在瀏覽器實際登入測過 |
 | M11 設定：重設社團／刪除帳號；寄信開關 | ✅（1 項 ⚠️） | P0 | ed1264e | 測試用假資料庫，資料庫 trigger 沒有在真的 Postgres 跑過 |
 | M12 P2 加分項 | ⚠️ 部分 | P2 | f5c6024、3045dc1 | ⌘K、活動進度條、快捷鍵有做；表格排序記憶沒做 |
-| M13 合併三條線＋總驗收 | ✅ | P0 | 5a814b5、9793b9e、a99e2c0、3045dc1、（最後一個 M13 commit） | |
+| M13 合併三條線＋總驗收 | ✅ | P0 | 5a814b5、9793b9e、a99e2c0、3045dc1、b86c299 | |
 
 ## 檢查結果
 - **基準（M0，= `agent-create-activity` 0458f33）**：`npm test` 1544／1544 通過；`tsc` 通過；`lint` 1 個 error，在**未追蹤檔案** `scripts/diag-club-token.ts`（`no-explicit-any`，不是 repo 裡的程式，本次沒動）；`build` 通過
