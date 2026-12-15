@@ -4,6 +4,7 @@
 // 整個系統共用一個連線池：Better Auth（lib/auth.ts）和我們自己的表都從 getDb() 拿。
 // 用函式延後建立：還沒設定 DATABASE_URL 時，網站仍要能 build 和開啟。
 
+import { countQuery } from "./query-meter.ts";
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from "kysely";
 import pg from "pg";
 
@@ -249,7 +250,11 @@ export function createDb(connectionString: string): Kysely<Database> {
     max: 5,
     idleTimeoutMillis: 10_000,
   });
-  return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+  return new Kysely<Database>({
+    dialect: new PostgresDialect({ pool }),
+    // 開發模式：計算每個 request 權限檢查用了幾次查詢（lib/db/query-meter.ts）；不記錄 SQL 內容或參數
+    log: process.env.NODE_ENV === "production" ? undefined : (event) => { if (event.level === "query") countQuery(); },
+  });
 }
 
 let db: Kysely<Database> | undefined;

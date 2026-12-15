@@ -53,6 +53,17 @@ describe("資料庫連線", () => {
 });
 
 describe("Better Auth 設定（buildAuthOptions）", () => {
+  it("開啟短效 session cookie 快取（5 分鐘），換頁不用每次查 session 表（M2）", async () => {
+    const db = createDb(FULL_ENV.DATABASE_URL);
+    try {
+      const options = buildAuthOptions(db, FULL_ENV);
+      assert.equal(options.session.cookieCache.enabled, true);
+      assert.ok(options.session.cookieCache.maxAge <= 5 * 60);
+    } finally {
+      await db.destroy();
+    }
+  });
+
   it("使用 Postgres，並跟我們的表共用同一個 Kysely", async () => {
     const db = createDb(FULL_ENV.DATABASE_URL);
     try {

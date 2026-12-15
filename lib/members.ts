@@ -16,6 +16,8 @@ export const ROLE_LABEL: Record<MemberRole, string> = {
 export interface Membership {
   clubId: string;
   role: MemberRole;
+  /** 社團名稱：資料庫版名單跟成員資料一起查（省一次查詢，M2）；記憶體版可省略 */
+  clubName?: string;
 }
 
 /** 查成員名單的方式。傳進來的 email 一定已經是小寫、去掉前後空白 */

@@ -20,18 +20,50 @@ export interface CurrentUser {
   clubId: string | null;
   /** 不在名單上、或 Email 未驗證時為 null */
   role: MemberRole | null;
+  /** 社團名稱（跟成員名單同一次查詢帶出來，給側邊欄用）；查不到或不在名單上時為 null／undefined */
+  clubName?: string | null;
 }
 
+/** 查 Session 的方式。正式環境是 Better Auth；測試可換成假的，用來計算查詢次數。 */
+export type SessionReader = (requestHeaders: Headers) => Promise<{ user: { id: string; email: string; name: string; emailVerified: boolean } } | null>;
+
+const betterAuthSession: SessionReader = (requestHeaders) => getAuth().api.getSession({ headers: requestHeaders });
+
+/**
+ * 讀 Session＋查成員名單。每次呼叫都會真的查（API 與「讀完再確認一次權限」需要這樣）；
+ * 頁面請用 lib/request-user.ts 的 getRequestUser()，同一個 request 只查一次。
+ */
 export async function getCurrentUser(
   requestHeaders: Headers,
   directory: MemberDirectory = dbMemberDirectory(),
+  readSession: SessionReader = betterAuthSession,
 ): Promise<CurrentUser | null> {
   if (!isAuthConfigured()) return null;
-  const session = await getAuth().api.getSession({ headers: requestHeaders });
+  const session = await readSession(requestHeaders);
   if (!session) return null;
   const { id, email, name, emailVerified } = session.user;
   const membership = await membershipForUser({ email, emailVerified }, directory);
-  return { id, email, name, clubId: membership?.clubId ?? null, role: membership?.role ?? null };
+  return { id, email, name, clubId: membership?.clubId ?? null, role: membership?.role ?? null, clubName: membership?.clubName ?? null };
+}
+
+/**
+ * 同一個 request 只查一次的版本（核心邏輯，方便測試）。scope 是「這個 request」的識別物件：
+ * 正式環境由 React cache() 產生（lib/request-user.ts），測試直接傳物件。
+ */
+export function createRequestUserLoader(
+  load: (requestHeaders: Headers) => Promise<CurrentUser | null> = (h) => getCurrentUser(h),
+) {
+  const memo = new WeakMap<object, Promise<CurrentUser | null>>();
+  return (scope: object, requestHeaders: Headers): Promise<CurrentUser | null> => {
+    let pending = memo.get(scope);
+    if (!pending) {
+      pending = load(requestHeaders);
+      // 失敗不快取：下一次呼叫（例如錯誤頁重試）要能重新查
+      pending.catch(() => memo.delete(scope));
+      memo.set(scope, pending);
+    }
+    return pending;
+  };
 }
 
 export type ImportAccess =

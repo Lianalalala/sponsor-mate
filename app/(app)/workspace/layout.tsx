@@ -1,27 +1,7 @@
-import { headers } from "next/headers";
-import { redirect } from "next/navigation";
-import { Suspense, type ReactNode } from "react";
-import { getCurrentUser } from "@/lib/current-member";
-import CatalogNotice from "./catalog-notice";
+import type { ReactNode } from "react";
 
-async function WorkspaceGate({ children }: { children: ReactNode }) {
-  const requestHeaders = await headers();
-  let user;
-  try { user = await getCurrentUser(requestHeaders); }
-  catch { return <CatalogNotice status="unavailable" />; }
-  if (!user) redirect("/login");
-  if (!user.clubId) return <CatalogNotice status="no_club" />;
-  if (user.role !== "pr_lead" && user.role !== "member") return <CatalogNotice status="forbidden" />;
-  // 12/12：導覽改由共用側邊欄負責，這裡只保留權限檢查和內容寬度
-  return <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8">{children}</div>;
-}
-
+// M2：原本這裡還有一層 WorkspaceGate（又查一次登入者，fallback 是一行文字）。
+// 現在權限檢查統一在每一頁的 requireRole（伺服器端），跟側邊欄共用同一次查詢，這層只剩外框。
 export default function WorkspaceLayout({ children }: { children: ReactNode }) {
-  return (
-    <main className="min-w-0 flex-1 text-ink">
-      <Suspense fallback={<p className="p-6" role="status">正在確認工作區權限…</p>}>
-        <WorkspaceGate>{children}</WorkspaceGate>
-      </Suspense>
-    </main>
-  );
+  return <main className="min-w-0 flex-1 text-text">{children}</main>;
 }

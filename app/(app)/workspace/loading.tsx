@@ -1,3 +1,6 @@
+import { PageSkeleton } from "@/components/ui/skeleton";
+
+// 換頁時先顯示跟頁面版型一樣的骨架（M2）；側邊欄在 layout，不會重新出骨架。
 export default function Loading() {
-  return <p role="status" className="py-6 text-sm text-[#85515E]">正在讀取社團資料並確認權限…</p>;
+  return <PageSkeleton variant="table" />;
 }

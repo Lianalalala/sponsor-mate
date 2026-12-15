@@ -12,12 +12,15 @@ import type { MemberDirectory } from "./members.ts";
 export function dbMemberDirectory(db?: Kysely<Database>): MemberDirectory {
   return {
     async findByEmail(email) {
+      // 成員＋社團名稱一次查完（M2：側邊欄不用再另外查社團名稱）
       const row = await (db ?? getDb())
         .selectFrom("club_member")
-        .select(["club_id", "role"])
-        .where("email", "=", email)
+        .leftJoin("club", "club.id", "club_member.club_id")
+        .select(["club_member.club_id", "club_member.role", "club.name as club_name"])
+        .where("club_member.email", "=", email)
         .executeTakeFirst();
-      return row ? { clubId: row.club_id, role: row.role } : null;
+      if (!row) return null;
+      return row.club_name ? { clubId: row.club_id, role: row.role, clubName: row.club_name } : { clubId: row.club_id, role: row.role };
     },
   };
 }

@@ -35,6 +35,10 @@ export function buildAuthOptions<DB>(db: Kysely<DB>, env: Env = process.env) {
         // 不設定 scope：只用 Better Auth 預設的 openid、email、profile
       },
     },
+    // M2：Session 存一份簽章過的短效 cookie，5 分鐘內換頁不用每次查 session 表。
+    // 角色與成員資格仍然每次查 club_member（lib/current-member.ts），移除成員會立刻生效；
+    // 只有「登出其他裝置」最慢 5 分鐘才生效。
+    session: { cookieCache: { enabled: true, maxAge: 5 * 60 } },
     onAPIError: { errorURL: "/login?error=1" },
   } satisfies BetterAuthOptions;
 }

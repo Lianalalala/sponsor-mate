@@ -70,7 +70,11 @@ describe("資料庫版的名單查詢（dbMemberDirectory）", () => {
     await db.destroy();
 
     assert.equal(queries.length, 1);
-    assert.equal(queries[0].sql, 'select "club_id", "role" from "club_member" where "email" = $1');
+    // M2：成員與社團名稱一次查完（left join club），email 仍然只走參數
+    assert.equal(
+      queries[0].sql,
+      'select "club_member"."club_id", "club_member"."role", "club"."name" as "club_name" from "club_member" left join "club" on "club"."id" = "club_member"."club_id" where "club_member"."email" = $1',
+    );
     assert.deepEqual(queries[0].parameters, [tricky]);
   });
 });
