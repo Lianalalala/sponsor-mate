@@ -2,6 +2,8 @@
 
 import { useId, useState } from "react";
 
+import { Button, Callout, Card, Input } from "@/components/ui";
+
 // 任務卡：小幫手把一句話整理成任務，日期由程式算好（lib/lead-page/task-date.ts）。
 // 公關長可以改標題和日期，按「儲存任務」才算建立；在那之前什麼都不會存。
 
@@ -25,54 +27,49 @@ export default function TaskCard({ title, date, formatDate, saved, onSave, demo 
 
   if (saved) {
     return (
-      <div className="flex flex-col gap-1.5 rounded-xl border border-line-strong bg-field p-4 text-[13px]">
-        <p className="font-semibold">{currentTitle.trim()}</p>
-        <p className="text-ink-muted">{formatDate(currentDate)}</p>
-        <p role="status" className="rounded-lg bg-[#E7F5EC] px-3 py-2 text-[#1E6B3A]">
-          已儲存任務{demo && "（示意：重新整理後就會消失）"}
-        </p>
-      </div>
+      <Card className="flex flex-col gap-1.5 p-4 text-table">
+        <p className="font-medium text-text">{currentTitle.trim()}</p>
+        <p className="text-text-muted">{formatDate(currentDate)}</p>
+        <Callout tone="success">已儲存任務{demo && "（重新整理後就會消失）"}</Callout>
+      </Card>
     );
   }
 
   return (
-    <form
-      onSubmit={(e) => { e.preventDefault(); if (canSave) onSave(currentTitle.trim(), currentDate); }}
-      className="flex flex-col gap-2.5 rounded-xl border border-line-strong bg-field p-4 text-[13px]"
-    >
-      <div className="flex flex-col gap-1">
-        <label htmlFor={titleId} className="text-ink-muted">任務</label>
-        <input
-          id={titleId}
-          value={currentTitle}
-          onChange={(e) => setCurrentTitle(e.target.value)}
-          placeholder="例如：跟指導老師回報贊助進度"
-          className="min-h-10 rounded-lg border border-line-strong bg-white px-2.5"
-        />
-      </div>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={dateId} className="text-ink-muted">日期</label>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            id={dateId}
-            type="date"
-            value={currentDate}
-            onChange={(e) => setCurrentDate(e.target.value)}
-            className="min-h-10 rounded-lg border border-line-strong bg-white px-2.5"
+    <Card className="p-4 text-table">
+      <form
+        onSubmit={(e) => { e.preventDefault(); if (canSave) onSave(currentTitle.trim(), currentDate); }}
+        className="flex flex-col gap-3"
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor={titleId} className="font-medium text-text">任務</label>
+          <Input
+            id={titleId}
+            value={currentTitle}
+            onChange={(e) => setCurrentTitle(e.target.value)}
+            placeholder="例如：跟指導老師回報贊助進度"
           />
-          {currentDate && <span className="text-ink">{formatDate(currentDate)}</span>}
         </div>
-        {date === null && <p className="text-xs text-[#8A5A00]">沒看懂日期，請選一天。</p>}
-      </div>
-      <div>
-        <button
-          type="submit"
-          disabled={!canSave}
-          className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover disabled:cursor-not-allowed disabled:bg-[#D9AEB3]"
-        >
-          儲存任務
-        </button>
-      </div>
-    </form>
+        <div className="flex flex-col gap-1">
+          <label htmlFor={dateId} className="font-medium text-text">日期</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id={dateId}
+              type="date"
+              value={currentDate}
+              onChange={(e) => setCurrentDate(e.target.value)}
+              className="w-auto"
+            />
+            {currentDate && <span className="text-text">{formatDate(currentDate)}</span>}
+          </div>
+          {date === null && <p className="text-caption text-orange-fg">沒看懂日期，請選一天。</p>}
+        </div>
+        <div>
+          <Button type="submit" variant="primary" size="sm" disabled={!canSave}>
+            儲存任務
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }

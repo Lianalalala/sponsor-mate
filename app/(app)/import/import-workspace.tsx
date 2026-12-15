@@ -44,6 +44,8 @@ import {
   type VendorUnit,
 } from "@/lib/washing/write-plan";
 
+import { Badge, buttonClass, Callout, Spinner, StatusChip } from "@/components/ui";
+
 import {
   buttonPrimary,
   buttonQuiet,
@@ -99,20 +101,20 @@ const AREA_OF: Record<ImportDisposition, Area> = {
 const AREA_STYLE: Record<Area, { label: string; strip: string; badge: string; hint: string }> = {
   ready: {
     label: "資料完整",
-    strip: "bg-[#2E8B6F]",
-    badge: "bg-[#CDEEDF] text-[#0E4A38]",
+    strip: "bg-green-dot",
+    badge: "bg-green-bg text-green-fg",
     hint: "選好對應活動就能確認",
   },
   review: {
     label: "待人工覆核",
-    strip: "bg-[#E0A100]",
-    badge: "bg-[#FFD667] text-[#3B2D00]",
+    strip: "bg-orange-dot",
+    badge: "bg-orange-bg text-orange-fg",
     hint: "看過、補好標出來的地方再確認",
   },
   blocked: {
     label: "阻擋正式匯入",
-    strip: "bg-[#B3261E]",
-    badge: "bg-[#B3261E] text-white",
+    strip: "bg-red-dot",
+    badge: "bg-red-bg text-red-fg",
     hint: "要補好資料才能確認，或稍後處理",
   },
 };
@@ -123,8 +125,9 @@ const ACTION_LABEL: Record<RowAction, string> = {
   skip: "不匯入",
 };
 
+// 原生 select／input 用跟 components/ui 的 Input 一樣的外觀
 const selectStyle =
-  "rounded-md border border-[#7FA6B3] bg-white px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-[#0F5C73]";
+  "h-8 rounded-control border border-border-strong bg-canvas px-2.5 text-body text-text placeholder:text-text-faint focus:border-rose focus:outline-none focus:ring-2 focus:ring-rose-soft";
 
 export default function ImportWorkspace({ userEmail, existing }: { userEmail: string; existing: ExistingData }) {
   const upload = useWashingUpload("/api/import");
@@ -133,34 +136,39 @@ export default function ImportWorkspace({ userEmail, existing }: { userEmail: st
 
   return (
     <EventsContext.Provider value={existing.events}>
-    <div className="mt-2">
-      <ol className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
+    <div>
+      <ol className="flex flex-wrap gap-x-5 gap-y-1 text-table">
         {STEPS.map((label, index) => (
           <li
             key={label}
             aria-current={index === step ? "step" : undefined}
-            className={index === step ? "font-semibold text-[#0F5C73]" : "text-[#5F7C86]"}
+            className={index === step ? "font-semibold text-text" : "text-text-faint"}
           >
             {index + 1}. {label}
           </li>
         ))}
       </ol>
-      <p className="mt-2 text-[15px] text-[#46636D]">
+      <p className="mt-1 text-table text-text-muted">
         檔案只在處理當下讀進伺服器的記憶體，處理完就丟掉，不會存在伺服器上。最後一步按「照計畫寫入」才會寫進社團資料庫。
       </p>
 
       {error && (
-        <p role="alert" className="mt-6 border-l-4 border-[#B3261E] bg-white px-4 py-3">
+        <Callout tone="error" className="mt-4">
           {error}
-        </p>
+        </Callout>
       )}
       {busy && (
-        <p role="status" className="mt-6 font-medium text-[#0F5C73]">
+        <p role="status" className="mt-4 flex items-center gap-2 text-body text-text-muted">
+          <Spinner />
           {busy}
         </p>
       )}
 
-      {step === 0 && !busy && <PickFile onPickFile={onPickFile} />}
+      {step === 0 && !busy && (
+        <div className="mt-5">
+          <PickFile onPickFile={onPickFile} />
+        </div>
+      )}
 
       {step === 1 && analysis && (
         <MappingStep
@@ -290,12 +298,12 @@ function ReviewStep({
   );
 
   return (
-    <section className="mt-8">
+    <section className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[#46636D]">
+        <p className="text-table text-text-muted">
           {fileName}・批次 {batch.batchId}
         </p>
-        <div>
+        <div className="flex gap-1">
           <button type="button" className={buttonQuiet} onClick={onBack}>
             回去改欄位
           </button>
@@ -307,19 +315,19 @@ function ReviewStep({
 
       <Stats rows={rows} review={review} />
       {(excludedBlank > 0 || excludedSame > 0) && (
-        <p className="mt-2 text-sm text-[#5F7C86]">
+        <p className="mt-2 text-table text-text-muted">
           另外已略過 {excludedBlank} 列空白列、{excludedSame} 列完全相同的列。
         </p>
       )}
       {output.missingRows.length > 0 && (
-        <p role="alert" className="mt-4 border-l-4 border-[#E0A100] bg-white px-4 py-3">
+        <p role="alert" className="mt-4 rounded-card border border-orange-bg bg-orange-bg/50 px-3 py-2.5 text-table text-text">
           AI 漏掉了第 {output.missingRows.join("、")} 列，窗口和贊助內容沒有拆開。可以回去改欄位再整理一次。
         </p>
       )}
 
       <EventMapping rows={rows} choices={choices} onChoices={setChoices} />
 
-      <div className="mt-6 flex flex-wrap items-center gap-3">
+      <div className="mt-5 flex flex-wrap items-center gap-3">
         <button
           type="button"
           className={buttonPrimary}
@@ -328,10 +336,10 @@ function ReviewStep({
         >
           確認所有沒有問題的列（{readyCount} 筆）
         </button>
-        <p className="text-[15px] text-[#46636D]">疑似重複的群組選完合併決定就算確認，不用一筆一筆按。</p>
+        <p className="text-table text-text-muted">疑似重複的群組選完合併決定就算確認，不用一筆一筆按。</p>
       </div>
 
-      <div className="mt-6 space-y-4">
+      <div className="mt-5 space-y-3">
         {sections.map((section) =>
           section.duplicateGroup ? (
             <GroupCard
@@ -374,24 +382,24 @@ function Stats({ rows, review }: { rows: WashedRow[]; review: ImportReview }) {
 
   return (
     <>
-      <h2 className="mt-2 text-2xl font-semibold">這一批共 {rows.length} 筆</h2>
-      <dl className="mt-4 grid gap-px bg-[#D3E2E7] sm:grid-cols-3">
+      <h2 className="mt-3 text-title font-semibold text-text tabular-nums">這一批共 {rows.length} 筆</h2>
+      <dl className="mt-3 grid gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-3">
         {(Object.keys(AREA_STYLE) as Area[]).map((area) => (
-          <div key={area} className="bg-white px-4 py-3">
+          <div key={area} className="bg-canvas px-4 py-3">
             <dt>
-              <span className={`rounded px-2 py-0.5 text-sm font-medium ${AREA_STYLE[area].badge}`}>
+              <span className={`inline-flex h-5 items-center rounded-[4px] px-1.5 text-caption font-medium ${AREA_STYLE[area].badge}`}>
                 {AREA_STYLE[area].label}
               </span>
             </dt>
-            <dd className="mt-2 text-3xl font-semibold tabular-nums">{areaCount[area]}</dd>
-            <dd className="mt-1 text-sm text-[#5F7C86]">
+            <dd className="mt-2 text-display font-semibold tabular-nums text-text">{areaCount[area]}</dd>
+            <dd className="mt-1 text-table text-text-muted">
               {AREA_STYLE[area].hint}
               {area === "ready" && counts["可暫存／禁止聯絡"] > 0 && `；其中 ${counts["可暫存／禁止聯絡"]} 筆禁止聯絡`}
             </dd>
           </div>
         ))}
       </dl>
-      <p className="mt-3 text-[#46636D]">
+      <p className="mt-2 text-table text-text-muted tabular-nums">
         會寫入 {writing} 筆・稍後處理 {later} 筆・不匯入 {skipped} 筆・還沒處理完 {waiting} 筆
       </p>
     </>
@@ -450,23 +458,23 @@ function EventMapping({ rows, choices, onChoices }: { rows: WashedRow[]; choices
   }
 
   return (
-    <section className="mt-6 bg-white px-4 py-4" aria-labelledby="event-mapping">
-      <h3 id="event-mapping" className="text-lg font-semibold">
+    <section className="mt-5 rounded-card border border-border bg-canvas px-4 py-3" aria-labelledby="event-mapping">
+      <h3 id="event-mapping" className="text-heading font-semibold text-text">
         對應活動
       </h3>
-      <p className="mt-1 text-[15px] text-[#46636D]">
+      <p className="mt-1 text-table text-text-muted">
         每個舊活動名稱選一次，就會套用到同名的每一筆；個別的列點開後還可以另外改。
-        {!hasCurrent && "社團資料庫的②活動目前沒有現行活動，只能選「建立為歷史活動」。"}
+        {!hasCurrent && "社團資料庫的活動紀錄目前沒有現行活動，只能選「建立為歷史活動」。"}
       </p>
-      <ul className="mt-3 divide-y divide-[#E3EDF0]">
+      <ul className="mt-2 divide-y divide-border">
         {labels.map(({ label, count }) => {
           const choice = choices.eventByLabel[label];
           return (
             <li key={label} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2">
-              <span className="min-w-40 font-medium">
-                {label} <span className="font-normal text-[#5F7C86]">（{count} 筆）</span>
+              <span className="min-w-40 text-body font-medium text-text">
+                {label} <span className="font-normal text-text-muted">（{count} 筆）</span>
               </span>
-              <span aria-hidden="true" className="text-[#8AA2AA]">
+              <span aria-hidden="true" className="text-text-faint">
                 →
               </span>
               <EventSelect
@@ -476,7 +484,7 @@ function EventMapping({ rows, choices, onChoices }: { rows: WashedRow[]; choices
                 onChange={(value) => setLabel(label, toEventChoice(value, label, choice))}
               />
               {choice?.kind === "history" && (
-                <label className="flex items-center gap-2 text-[15px]">
+                <label className="flex items-center gap-2 text-table">
                   歷史活動名稱
                   <input
                     value={choice.name}
@@ -513,7 +521,7 @@ function GroupCard({
   const unit = review.units.get(`group:${group}`);
 
   return (
-    <div className="border-2 border-[#E0A100] bg-[#FFF8E1]">
+    <div className="overflow-hidden rounded-card border border-orange-dot/40 bg-orange-bg/40">
       <MergeQuestion
         group={group}
         count={rows.length}
@@ -527,11 +535,11 @@ function GroupCard({
         }
       />
       {keptRow && (
-        <fieldset className="px-4 pb-3 text-[#3B2D00]">
+        <fieldset className="px-4 pb-3 text-text">
           <legend className="font-medium">留下哪一筆？（預設是資料比較完整的那筆，其他筆不匯入）</legend>
           <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
             {rows.map((row) => (
-              <label key={row.rowNumber} className="flex items-center gap-2 text-[15px]">
+              <label key={row.rowNumber} className="flex items-center gap-2 text-table">
                 <input
                   type="radio"
                   name={`keep-${group}`}
@@ -547,7 +555,7 @@ function GroupCard({
         </fieldset>
       )}
       {unit && <UnitQuestions unit={unit} choices={choices} onChoices={onChoices} />}
-      <div className="space-y-px bg-[#E0A100]">{rows.map(renderRow)}</div>
+      <div className="space-y-px border-t border-orange-dot/40 bg-border">{rows.map(renderRow)}</div>
     </div>
   );
 }
@@ -566,20 +574,20 @@ function MergeQuestion({
   onDecide: (decision: MergeDecision | undefined) => void;
 }) {
   return (
-    <fieldset className="px-4 py-3 text-[#3B2D00]">
+    <fieldset className="px-4 py-3 text-text">
       <legend className="sr-only">疑似重複 {group} 的合併決定</legend>
-      <p className="text-lg font-semibold">
+      <p className="text-heading font-semibold">
         疑似重複 {group}：這 {count} 筆要合併嗎？
       </p>
       {analysis && (
         <>
-          <ul className="mt-1 list-disc pl-5 text-[15px]">
+          <ul className="mt-1 list-disc pl-5 text-table">
             {analysis.evidence.map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
           {analysis.suggestion && (
-            <p className="mt-1 text-[15px]">
+            <p className="mt-1 text-table">
               建議：<span className="font-medium">{analysis.suggestion}</span>（只是建議，要你選了才算）
             </p>
           )}
@@ -594,18 +602,14 @@ function MergeQuestion({
               type="button"
               aria-pressed={selected}
               onClick={() => onDecide(selected ? undefined : option)}
-              className={`min-h-11 rounded border-2 px-3 text-[15px] font-medium ${
-                selected
-                  ? "border-[#0F5C73] bg-[#0F5C73] text-white"
-                  : "border-[#B88500] bg-white text-[#3B2D00] hover:bg-[#FFF3C4]"
-              }`}
+              className={buttonClass(selected ? "primary" : "secondary", "md")}
             >
               {option}
             </button>
           );
         })}
       </div>
-      <p className="mt-1 text-sm">
+      <p className="mt-1 text-table">
         {decision
           ? `已選「${decision}」，這一組就算確認了；再按一次可以取消。`
           : "選了就等於確認整組，不用每一筆再按確認。"}
@@ -633,13 +637,13 @@ function UnitQuestions({ unit, choices, onChoices }: { unit: VendorUnit; choices
   }
 
   return (
-    <div className="mx-4 mb-3 space-y-3 border-l-4 border-[#E0A100] bg-white px-3 py-2 text-[#14323C]">
+    <div className="mx-4 mb-3 space-y-3 rounded-card border border-orange-bg bg-orange-bg/40 px-3 py-2 text-table text-text">
       {unit.candidates.length > 0 && (
         <fieldset>
-          <legend className="font-medium">①已經有疑似同一家的廠商，是同一家嗎？</legend>
+          <legend className="font-medium">廠商名單裡已經有疑似同一家的廠商，是同一家嗎？</legend>
           <div className="mt-1 flex flex-col gap-1">
             {unit.candidates.map((vendor) => (
-              <label key={vendor.id} className="flex items-center gap-2 text-[15px]">
+              <label key={vendor.id} className="flex items-center gap-2 text-table">
                 <input
                   type="radio"
                   name={`match-${unit.key}`}
@@ -650,24 +654,24 @@ function UnitQuestions({ unit, choices, onChoices }: { unit: VendorUnit; choices
                 {vendor.email ? `・${vendor.email}` : ""}）
               </label>
             ))}
-            <label className="flex items-center gap-2 text-[15px]">
+            <label className="flex items-center gap-2 text-table">
               <input
                 type="radio"
                 name={`match-${unit.key}`}
                 checked={choices.vendorMatch[unit.key] === NEW_VENDOR}
                 onChange={() => setMatch(NEW_VENDOR)}
               />
-              不同廠商：在①新增一家
+              不同廠商：在廠商名單新增一家
             </label>
           </div>
         </fieldset>
       )}
       {unit.conflicts.map((conflict) => (
         <fieldset key={conflict.field}>
-          <legend className="font-medium">「{conflict.field}」不一致，①要用哪一個？（其他的值會留在原始資料）</legend>
+          <legend className="font-medium">「{conflict.field}」不一致，廠商名單要用哪一個？（其他的值會留在原始資料）</legend>
           <div className="mt-1 flex flex-col gap-1">
             {conflict.options.map((option) => (
-              <label key={option.value} className="flex items-center gap-2 text-[15px]">
+              <label key={option.value} className="flex items-center gap-2 text-table">
                 <input
                   type="radio"
                   name={`field-${unit.key}-${conflict.field}`}
@@ -675,7 +679,7 @@ function UnitQuestions({ unit, choices, onChoices }: { unit: VendorUnit; choices
                   onChange={() => setField(conflict.field, option.value)}
                 />
                 {option.label}
-                <span className="text-sm text-[#5F7C86]">（{option.from.join("、")}）</span>
+                <span className="text-caption text-text-muted">（{option.from.join("、")}）</span>
               </label>
             ))}
           </div>
@@ -688,7 +692,7 @@ function UnitQuestions({ unit, choices, onChoices }: { unit: VendorUnit; choices
 const VALIDITY_NOTE: Record<WashedRow["contactValidity"], string> = {
   not_provided: "",
   unverified: "",
-  replaced: "已換窗口，舊窗口會寫進①的備註",
+  replaced: "已換窗口，舊窗口會寫進廠商名單的備註",
 };
 
 function sponsorshipText({ cashNtd, item, quantity, unit }: WashedRow["interpretation"]): string {
@@ -853,18 +857,18 @@ function RowItem({
   }
 
   return (
-    <article className={`flex bg-white ${parked ? "opacity-70" : ""}`} aria-label={`原檔第 ${row.rowNumber} 列 ${title}`}>
+    <article className={`flex rounded-card border border-border bg-canvas overflow-hidden ${parked ? "opacity-70" : ""}`} aria-label={`原檔第 ${row.rowNumber} 列 ${title}`}>
       <div aria-hidden="true" className={`w-1.5 shrink-0 ${style.strip}`} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3">
-          <h3 className="font-semibold">{title}</h3>
+          <h3 className="text-body font-semibold text-text">{title}</h3>
           {row.vendorStopContact && (
-            <span className="rounded bg-[#3A2A5E] px-2 py-0.5 text-sm font-semibold text-white">禁止聯絡</span>
+            <StatusChip status="do_not_contact" label="禁止聯絡" />
           )}
-          <span className="text-[15px] text-[#46636D]">
+          <span className="text-table text-text-muted">
             {row.contactMethod ?? "聯絡方式待確認"}・{eventSummary(row, result, events)}・{row.status.label}
           </span>
-          <span className="ml-auto text-sm text-[#5F7C86]">
+          <span className="ml-auto text-caption text-text-faint">
             第 {row.rowNumber} 列{row.legacyId && `・舊序 ${row.legacyId}`}
           </span>
         </div>
@@ -872,7 +876,7 @@ function RowItem({
         {result.blockers.length > 0 && !parked && (
           <ul className="mx-4 mt-1.5 flex flex-wrap gap-1.5" aria-label="還要處理">
             {result.blockers.map((blocker) => (
-              <li key={blocker.message} className="rounded bg-[#FFF3C4] px-2 py-0.5 text-sm font-medium text-[#3B2D00]">
+              <li key={blocker.message} className="inline-flex h-5 items-center rounded-[4px] bg-yellow-bg px-1.5 text-caption font-medium text-yellow-fg">
                 ⚠ {blocker.message}
               </li>
             ))}
@@ -886,9 +890,9 @@ function RowItem({
         )}
 
         {open && (
-          <div className="mt-2 border-t border-[#E3EDF0]">
+          <div className="mt-2 border-t border-border">
             <ComparisonTable rows={comparisons(row, headers, fields, blocked)} blocked={blocked} />
-            <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-[15px]">
+            <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-table">
               這一筆的對應活動：
               <EventSelect
                 label="這一筆的對應活動"
@@ -906,7 +910,7 @@ function RowItem({
               )}
             </div>
             {otherNotes.length > 0 && (
-              <ul className="list-inside list-disc bg-[#F6FAFB] px-4 py-2 text-sm text-[#5F7C86]">
+              <ul className="list-inside list-disc bg-surface px-4 py-2 text-table text-text-muted">
                 {otherNotes.map((note) => (
                   <li key={note}>{note}</li>
                 ))}
@@ -917,9 +921,9 @@ function RowItem({
 
         {editing && <EditForm row={row} onSave={onSaveEdit} onClose={() => setEditing(false)} />}
 
-        <footer className="mt-2 flex flex-wrap items-center gap-2 border-t border-[#E3EDF0] px-4 py-2">
+        <footer className="mt-2 flex flex-wrap items-center gap-2 border-t border-border px-4 py-2">
           {result.action && (
-            <span className="rounded border border-[#0F5C73] px-2 py-0.5 text-sm font-medium text-[#0F5C73]">
+            <span className="inline-flex h-5 items-center rounded-[4px] bg-blue-bg px-1.5 text-caption font-medium text-blue-fg">
               {result.kept === false ? "被合併，不匯入" : ACTION_LABEL[result.action]}
               {result.actionFromGroup && result.kept !== false && "（群組決定）"}
               {result.action === "confirm" && !result.writable && "・還差上面標出來的地方"}
@@ -935,7 +939,7 @@ function RowItem({
                 {!result.actionFromGroup && (
                   <button
                     type="button"
-                    className="rounded-md border border-[#0F5C73] px-3 py-1.5 font-medium text-[#0F5C73] hover:bg-[#EAF3F5] disabled:cursor-not-allowed disabled:border-[#B9C9CE] disabled:text-[#8AA2AA]"
+                    className={buttonClass("secondary", "sm")}
                     disabled={result.blockers.length > 0}
                     onClick={() => act("confirm")}
                   >
@@ -966,8 +970,8 @@ function RowItem({
 function ComparisonTable({ rows, blocked }: { rows: Comparison[]; blocked: Set<ComparisonLabel> }) {
   return (
     <div className="overflow-x-auto px-4 py-3">
-      <table className="w-full min-w-[36rem] text-left text-[15px]">
-        <thead className="text-[#46636D]">
+      <table className="w-full min-w-[36rem] text-left text-table">
+        <thead className="text-caption text-text-muted">
           <tr>
             <th scope="col" className="w-28 py-1 font-medium">
               欄位
@@ -985,30 +989,30 @@ function ComparisonTable({ rows, blocked }: { rows: Comparison[]; blocked: Set<C
           {rows.map(({ label, raw, value, note, rawRowSpan, rawShared }) => {
             const isBlocked = blocked.has(label);
             return (
-              <tr key={label} className={`border-t border-[#E3EDF0] ${isBlocked ? "bg-[#FFF3C4]" : ""}`}>
-                <th scope="row" className="py-1.5 pr-2 align-top font-normal text-[#46636D]">
+              <tr key={label} className={`border-t border-border ${isBlocked ? "bg-yellow-bg/60" : ""}`}>
+                <th scope="row" className="py-1.5 pr-2 align-top font-normal text-text-muted">
                   {label}
                   {isBlocked && (
-                    <span className="ml-1 rounded bg-[#E0A100] px-1 text-xs font-semibold text-[#3B2D00]">要處理</span>
+                    <Badge tone="yellow" className="ml-1">要處理</Badge>
                   )}
                 </th>
                 {!rawShared && (
                   <td
                     rowSpan={rawRowSpan}
-                    className="min-w-0 break-words border-r border-[#E3EDF0] bg-white py-1.5 pr-2 align-top text-[#5F7C86]"
+                    className="min-w-0 break-words border-r border-border bg-canvas py-1.5 pr-2 align-top text-text-muted"
                   >
                     {raw || "（空白）"}
                     {rawRowSpan !== undefined && rawRowSpan > 1 && (
-                      <span className="mt-0.5 block text-xs text-[#8AA2AA]">這一格拆成右邊 {rawRowSpan} 個欄位</span>
+                      <span className="mt-0.5 block text-caption text-text-faint">這一格拆成右邊 {rawRowSpan} 個欄位</span>
                     )}
                   </td>
                 )}
-                <td aria-hidden="true" className="py-1.5 pl-2 align-top text-[#8AA2AA]">
+                <td aria-hidden="true" className="py-1.5 pl-2 align-top text-text-faint">
                   →
                 </td>
                 <td className="min-w-0 break-words py-1.5 align-top">
                   <span className="font-medium">{value}</span>
-                  {note && <span className="ml-2 text-sm text-[#5F7C86]">{note}</span>}
+                  {note && <span className="ml-2 text-caption text-text-muted">{note}</span>}
                 </td>
               </tr>
             );
@@ -1038,11 +1042,11 @@ function EditForm({ row, onSave, onClose }: { row: WashedRow; onSave: (edit: Row
   }
 
   return (
-    <form onSubmit={submit} className="border-t border-[#D3E2E7] bg-[#F6FAFB] px-4 py-3">
-      <p className="text-[15px] text-[#46636D]">改好後按「重新檢查」，上面的提醒會跟著更新。</p>
+    <form onSubmit={submit} className="border-t border-border bg-surface px-4 py-3">
+      <p className="text-table text-text-muted">改好後按「重新檢查」，上面的提醒會跟著更新。</p>
       <div className="mt-2 grid gap-3 md:grid-cols-3">
         <EditField name="vendorName" label="廠商名稱" defaultValue={defaults.vendorName} />
-        <label className="flex flex-col gap-1 text-[15px]">
+        <label className="flex flex-col gap-1 text-table">
           主要聯絡方式
           <select
             name="contactMethod"
@@ -1096,7 +1100,7 @@ function EditField({
   placeholder?: string;
 }) {
   return (
-    <label className="flex flex-col gap-1 text-[15px]">
+    <label className="flex flex-col gap-1 text-table">
       {label}
       <input name={name} type={type} defaultValue={defaultValue} placeholder={placeholder} className={selectStyle} />
     </label>
@@ -1106,11 +1110,11 @@ function EditField({
 function SheetTable({ columns, rows }: { columns: readonly string[]; rows: Record<string, string | number>[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="text-left text-sm">
+      <table className="text-left text-table">
         <thead>
           <tr>
             {columns.map((column) => (
-              <th key={column} scope="col" className="whitespace-nowrap border-b border-[#B9D3DA] px-2 py-1 font-medium">
+              <th key={column} scope="col" className="whitespace-nowrap border-b border-border-strong bg-surface px-2 py-1 text-caption font-medium text-text-muted">
                 {column}
               </th>
             ))}
@@ -1118,7 +1122,7 @@ function SheetTable({ columns, rows }: { columns: readonly string[]; rows: Recor
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr key={index} className="border-b border-[#E3EDF0]">
+            <tr key={index} className="border-b border-border">
               {columns.map((column) => (
                 <td key={column} className="max-w-[16rem] truncate px-2 py-1" title={String(row[column] ?? "")}>
                   {String(row[column] ?? "")}
@@ -1134,9 +1138,9 @@ function SheetTable({ columns, rows }: { columns: readonly string[]; rows: Recor
 
 function PlanPart({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
   return (
-    <details className="border-t border-[#E3EDF0]">
-      <summary className="cursor-pointer px-4 py-2.5 focus-visible:outline-2 focus-visible:outline-[#0F5C73]">
-        <span className="font-medium">{title}</span> <span className="text-[#46636D]">{summary}</span>
+    <details className="border-t border-border">
+      <summary className="cursor-pointer px-4 py-2.5 text-body hover:bg-hover focus-visible:outline-2 focus-visible:outline-rose">
+        <span className="font-medium text-text">{title}</span> <span className="text-text-muted">{summary}</span>
       </summary>
       <div className="px-4 pb-4">{children}</div>
     </details>
@@ -1158,20 +1162,20 @@ function PlanPreview({
   const stagingRows = plan.staging.append.map((cells) =>
     Object.fromEntries(STAGING_COLUMNS.map((column, index) => [column, cells[index]])),
   );
-  const empty = <p className="text-[#46636D]">沒有。</p>;
+  const empty = <p className="text-text-muted">沒有。</p>;
 
   return (
-    <section className="mt-8 bg-white" aria-labelledby="write-plan">
-      <h3 id="write-plan" className="px-4 pt-4 text-lg font-semibold">
+    <section className="mt-6 overflow-hidden rounded-card border border-border bg-canvas" aria-labelledby="write-plan">
+      <h3 id="write-plan" className="px-4 pt-3 text-heading font-semibold text-text">
         寫入計畫
       </h3>
-      <p className="px-4 pb-3 text-[15px] text-[#46636D]">
+      <p className="px-4 pb-3 text-table text-text-muted">
         按下寫入後會照這份計畫寫進社團的試算表。點開可以看每一列的內容。
       </p>
-      <PlanPart title="①廠商" summary={`新增 ${plan.vendors.create.length} 家・更新 ${plan.vendors.update.length} 家`}>
+      <PlanPart title="廠商名單" summary={`新增 ${plan.vendors.create.length} 家・更新 ${plan.vendors.update.length} 家`}>
         {plan.vendors.create.length > 0 ? <SheetTable columns={VENDOR_COLUMNS} rows={plan.vendors.create} /> : empty}
         {plan.vendors.update.map((item) => (
-          <p key={item.vendorId} className="mt-2 text-[15px]">
+          <p key={item.vendorId} className="mt-2 text-table">
             更新 {item.vendorId}「{item.name}」：
             {Object.entries(item.changes)
               .map(([column, value]) => `${column} → ${value}`)
@@ -1179,20 +1183,20 @@ function PlanPreview({
           </p>
         ))}
       </PlanPart>
-      <PlanPart title="②活動" summary={`新增 ${plan.events.create.length} 個歷史活動`}>
+      <PlanPart title="活動紀錄" summary={`新增 ${plan.events.create.length} 個歷史活動`}>
         {plan.events.create.length > 0 ? <SheetTable columns={EVENT_COLUMNS} rows={plan.events.create} /> : empty}
       </PlanPart>
-      <PlanPart title="③往來紀錄" summary={`新增 ${plan.records.create.length} 筆`}>
+      <PlanPart title="往來紀錄" summary={`新增 ${plan.records.create.length} 筆`}>
         {plan.records.create.length > 0 ? <SheetTable columns={RECORD_COLUMNS} rows={plan.records.create} /> : empty}
       </PlanPart>
       <PlanPart
-        title="⑤舊資料暫存（留底）"
+        title="舊資料暫存（留底）"
         summary={`新增 ${plan.staging.append.length} 筆・更新 ${plan.staging.update.length} 筆`}
       >
         {stagingRows.length > 0 ? <SheetTable columns={STAGING_COLUMNS} rows={stagingRows} /> : empty}
       </PlanPart>
-      <div className="space-y-3 border-t border-[#E3EDF0] px-4 py-4">
-        <p className="text-[15px] text-[#8A6100]">
+      <div className="space-y-3 border-t border-border px-4 py-4">
+        <p className="text-table text-orange-fg">
           匯入舊資料完成前，請不要手動修改社團資料庫試算表。寫入前系統會再讀一次試算表，有變動就整批不寫，請你重新確認。
         </p>
         <div className="flex flex-wrap items-center gap-4">
@@ -1202,24 +1206,24 @@ function PlanPreview({
             disabled={tooMany || write.kind === "writing" || write.kind === "done" || write.kind === "needs_review"}
             onClick={onWrite}
           >
-            {write.kind === "needs_review" ? "待核對，請勿重送" : write.kind === "writing" ? "寫入中…" : "照計畫寫入①②③⑤"}
+            {write.kind === "needs_review" ? "待核對，請勿重送" : write.kind === "writing" ? "寫入中…" : "照計畫寫入"}
           </button>
           {tooMany && (
-            <p className="font-medium text-[#B3261E]">一次最多匯入 {MAX_IMPORT_ROWS} 列，請把檔案分成幾份再匯入。</p>
+            <p className="text-table font-medium text-red-fg">一次最多匯入 {MAX_IMPORT_ROWS} 列，請把檔案分成幾份再匯入。</p>
           )}
-          {write.kind === "writing" && <p role="status">正在寫進社團的試算表，請不要關閉頁面，也不用重按。</p>}
+          {write.kind === "writing" && <p role="status" className="text-table text-text-muted">正在寫進社團的試算表，請不要關閉頁面，也不用重按。</p>}
         </div>
         {write.kind === "done" && (
-          <p role="status" className="border-l-4 border-[#2E7D32] bg-[#F3FAF5] px-4 py-3">
-            寫入完成：②新增 {write.counts.events} 個活動、①新增 {write.counts.vendorsCreated} 家廠商、
-            更新 {write.counts.vendorsUpdated} 家、③新增 {write.counts.records} 筆往來紀錄、⑤留底 {write.counts.staging} 筆。
-          </p>
+          <Callout tone="success">
+            寫入完成：活動紀錄新增 {write.counts.events} 個活動、廠商名單新增 {write.counts.vendorsCreated} 家廠商、
+            更新 {write.counts.vendorsUpdated} 家、往來紀錄新增 {write.counts.records} 筆、舊資料暫存留底 {write.counts.staging} 筆。
+          </Callout>
         )}
         {(write.kind === "error" || write.kind === "needs_review") && (
-          <p role="alert" className="border-l-4 border-[#B3261E] bg-[#FDF3F2] px-4 py-3">
+          <Callout tone="error">
             {write.message}
             {write.rows.length > 0 && `（第 ${write.rows.join("、")} 列）`}
-          </p>
+          </Callout>
         )}
       </div>
     </section>

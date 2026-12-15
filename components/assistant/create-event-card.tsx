@@ -7,11 +7,12 @@
 
 import { useState } from "react";
 
+import { Badge, Button, buttonClass, Callout, Card, cn, IconUpload, Input, Select, Textarea } from "@/components/ui";
 import { missingRequired, needsDeadlineHint, proposalSizeError, REQUIRED_LABELS } from "@/lib/events/form-check";
 
 const STATUSES = ["籌備中", "招商中", "招商結束", "活動結束"] as const;
 const EMPTY = { name: "", date: "", deadline: "", status: "籌備中", summary: "", needs: "" };
-const field = "mt-1 block w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm placeholder:text-ink-faint focus:border-rose focus:outline-none";
+const field = "mt-1 font-normal";
 
 export interface CreatedEvent {
   id: string;
@@ -84,34 +85,36 @@ export default function CreateEventCard({ onCreated }: { onCreated: (event: Crea
   }
 
   if (state === "cancelled") {
-    return <div className="rounded-xl border border-line bg-white px-4 py-3 text-sm text-ink-muted">已取消建立活動。</div>;
+    return <Card className="px-4 py-3 text-table text-text-muted">已取消建立活動。</Card>;
   }
 
   const hint = (show: boolean, text: string, required: boolean) =>
-    show ? <span className={`mt-1 block text-xs ${required ? "text-[#B4361F]" : "text-[#8A5A00]"}`}>{text}</span> : null;
+    show ? <span className={cn("mt-1 block text-caption", required ? "text-red-fg" : "text-orange-fg")}>{text}</span> : null;
+  const label = "block text-table font-medium text-text";
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line-strong bg-white">
-      <div className="flex items-center gap-2 border-b border-line bg-field px-4 py-2.5 text-sm">
-        <span className="font-medium text-ink">建立活動{created ? `：${created.name}` : ""}</span>
+    <Card className="overflow-hidden">
+      <div className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+        <span className="text-body font-medium text-text">建立活動{created ? `：${created.name}` : ""}</span>
         <span className="ml-auto">
           {state === "created"
-            ? <span className="rounded bg-[#E7F5EC] px-2 py-0.5 text-xs text-[#1E6B3A]">已建立 {created?.id}</span>
-            : <span className="rounded bg-rose-soft px-2 py-0.5 text-xs text-rose-strong">待確認</span>}
+            ? <Badge tone="green" dot>已建立 {created?.id}</Badge>
+            : <Badge tone="yellow" dot>待確認</Badge>}
         </span>
       </div>
 
-      <div className="space-y-3 px-4 py-3 text-sm">
+      <div className="space-y-3 px-4 py-3 text-table">
         {state === "created" && created && (
-          <p className="text-ink">
+          <p className="text-text">
             已建立「{created.name}」，企劃書存在社團雲端的「最強一人公關部」資料夾。
-            {created.proposalLink && <a href={created.proposalLink} target="_blank" rel="noopener noreferrer" className="ml-1 text-rose-strong underline">查看企劃書</a>}
+            {created.proposalLink && <a href={created.proposalLink} target="_blank" rel="noopener noreferrer" className="ml-1 text-text underline underline-offset-4 hover:text-text-muted">查看企劃書</a>}
           </p>
         )}
 
         {state !== "created" && (
           <div>
-            <label className={`inline-block cursor-pointer rounded-lg px-4 py-2 font-medium ${file ? "border border-line-strong bg-white text-ink hover:bg-cream" : "bg-rose-strong text-white hover:bg-rose-hover"} ${busy ? "pointer-events-none opacity-60" : ""}`}>
+            <label className={buttonClass(file ? "secondary" : "primary", "sm", cn("cursor-pointer", busy && "pointer-events-none opacity-60"))}>
+              <IconUpload size={12} />
               {busy === "read" ? "AI 正在讀企劃書…" : file ? `重新上傳（目前：${file.name}）` : "上傳企劃書（PDF）"}
               <input
                 type="file"
@@ -125,67 +128,62 @@ export default function CreateEventCard({ onCreated }: { onCreated: (event: Crea
                 }}
               />
             </label>
-            {!file && <p className="mt-2 text-xs text-ink-muted">PDF，最大 4 MB。AI 會讀企劃書、先填好活動資料，你確認後再建立。</p>}
+            {!file && <p className="mt-2 text-caption text-text-muted">PDF，最大 4 MB。AI 會讀企劃書、先填好活動資料，你確認後再建立。</p>}
           </div>
         )}
 
         {state === "preview" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block sm:col-span-2">
-              活動名稱 <span className="text-rose-strong">*</span>
-              <input value={values.name} onChange={set("name")} maxLength={60} className={field} />
+            <label className={cn(label, "sm:col-span-2")}>
+              活動名稱 <span className="text-red-fg">*</span>
+              <Input value={values.name} onChange={set("name")} maxLength={60} className={field} />
               {hint(!values.name.trim(), found.name ? "請填活動名稱" : "活動名稱：企劃書沒寫，請補上", true)}
             </label>
-            <label className="block">
-              活動日期 <span className="text-rose-strong">*</span>
-              <input type="date" value={values.date} onChange={set("date")} className={field} />
+            <label className={label}>
+              活動日期 <span className="text-red-fg">*</span>
+              <Input type="date" value={values.date} onChange={set("date")} className={field} />
               {hint(!values.date.trim(), found.date ? "請填活動日期" : "活動日期：企劃書沒寫，請補上", true)}
             </label>
-            <label className="block">
+            <label className={label}>
               招商截止日
-              <input type="date" value={values.deadline} onChange={set("deadline")} className={field} />
+              <Input type="date" value={values.deadline} onChange={set("deadline")} className={field} />
               {hint(needsDeadlineHint(values), "招商截止日：企劃書沒寫，有的話請補上（過了就不再建議催信）", false)}
             </label>
-            <label className="block">
+            <label className={label}>
               活動狀態
-              <select value={values.status} onChange={set("status")} className={field}>
+              <Select value={values.status} onChange={set("status")} className={field}>
                 {STATUSES.map((s) => <option key={s}>{s}</option>)}
-              </select>
+              </Select>
             </label>
-            <label className="block sm:col-span-2">
-              活動簡介 <span className="text-xs text-ink-muted">AI 從企劃書整理，可以修改</span>
-              <textarea value={values.summary} onChange={set("summary")} rows={3} maxLength={2000} className={field} />
+            <label className={cn(label, "sm:col-span-2")}>
+              活動簡介 <span className="text-caption font-normal text-text-muted">AI 從企劃書整理，可以修改</span>
+              <Textarea value={values.summary} onChange={set("summary")} rows={3} maxLength={2000} className={field} />
             </label>
-            <label className="block sm:col-span-2">
-              合作需求 <span className="text-xs text-ink-muted">寫邀約信會用到</span>
-              <textarea value={values.needs} onChange={set("needs")} rows={4} maxLength={2000} className={field} />
+            <label className={cn(label, "sm:col-span-2")}>
+              合作需求 <span className="text-caption font-normal text-text-muted">寫邀約信會用到</span>
+              <Textarea value={values.needs} onChange={set("needs")} rows={4} maxLength={2000} className={field} />
             </label>
           </div>
         )}
 
-        {error && <p role="alert" className="rounded-lg bg-[#FBECEA] px-3 py-2">{error}</p>}
+        {error && <Callout tone="error">{error}</Callout>}
       </div>
 
       {state !== "created" && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-surface px-4 py-2.5">
           {state === "preview" && (
-            <button
-              type="button"
-              disabled={busy !== "" || missing.length > 0}
-              onClick={() => void create()}
-              className="rounded-lg bg-rose-strong px-4 py-1.5 text-sm font-medium text-white hover:bg-rose-hover disabled:opacity-50"
-            >
+            <Button variant="primary" size="sm" disabled={busy !== "" || missing.length > 0} onClick={() => void create()}>
               {busy === "create" ? "建立中…" : "建立活動"}
-            </button>
+            </Button>
           )}
-          <button type="button" disabled={busy !== ""} onClick={() => setState("cancelled")} className="rounded-lg border border-line-strong px-3 py-1.5 text-sm hover:bg-cream disabled:opacity-60">
+          <Button variant="secondary" size="sm" disabled={busy !== ""} onClick={() => setState("cancelled")}>
             取消
-          </button>
+          </Button>
           {state === "preview" && missing.length > 0 && (
-            <span className="text-xs text-[#B4361F]">還要補：{missing.map((m) => REQUIRED_LABELS[m]).join("、")}</span>
+            <span className="text-caption text-red-fg">還要補：{missing.map((m) => REQUIRED_LABELS[m]).join("、")}</span>
           )}
         </div>
       )}
-    </div>
+    </Card>
   );
 }

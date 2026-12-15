@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import { Button, Callout, Card, StatusChip } from "@/components/ui";
+
 // 寄送結果不明的確認卡（D-033）。
 // 系統寄信時沒收到 Gmail 的回應，不知道有沒有寄出。由人到 Gmail 搜尋後手動確認：
 // - 確認已寄出：這封算 1 封今日額度
@@ -38,83 +40,68 @@ export default function UnknownSendCard({ to, subject, sentLabel, sender, search
   }
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-[#F2C9BC] bg-[#FFFBF9] p-4">
-      <dl className="grid grid-cols-[56px_minmax(0,1fr)] gap-y-1.5 text-[13px]">
-        <dt className="text-ink-muted">收件人</dt>
-        <dd className="break-words">{to}</dd>
-        <dt className="text-ink-muted">主旨</dt>
-        <dd className="break-words">{subject}</dd>
-        <dt className="text-ink-muted">送出</dt>
-        <dd>{sentLabel}・{sender}</dd>
-      </dl>
+    <Card className="overflow-hidden">
+      <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-table">
+        <span className="font-medium text-text">寄送結果確認</span>
+        <StatusChip
+          status={status === "sent" ? "sent" : status === "not_sent" ? "failed" : "unknown"}
+          label={status === "not_sent" ? "確認沒寄出" : undefined}
+          className="ml-auto"
+        />
+      </div>
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <dl className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-table">
+          <dt className="text-text-muted">收件人</dt>
+          <dd className="break-words text-text">{to}</dd>
+          <dt className="text-text-muted">主旨</dt>
+          <dd className="break-words text-text">{subject}</dd>
+          <dt className="text-text-muted">送出</dt>
+          <dd className="text-text">{sentLabel}・{sender}</dd>
+        </dl>
 
-      <div className="border-t border-[#F2DDD5] pt-2.5 text-[13px]">
-        <p className="mb-1.5 text-ink-muted">Gmail 搜尋字串</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <code className="min-w-0 flex-1 rounded-lg border border-line bg-white px-2.5 py-2 text-xs break-all">{searchQuery}</code>
-          <button
-            type="button"
-            onClick={copy}
-            className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong"
-          >
-            {copied === "ok" ? "已複製" : "複製"}
-          </button>
+        <div className="border-t border-border pt-3 text-table">
+          <p className="mb-1.5 text-text-muted">Gmail 搜尋字串</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="min-w-0 flex-1 rounded-control border border-border bg-surface px-2.5 py-1.5 text-caption break-all text-text">{searchQuery}</code>
+            <Button variant="secondary" size="sm" onClick={copy}>
+              {copied === "ok" ? "已複製" : "複製"}
+            </Button>
+          </div>
+          {copied === "failed" && <p className="mt-1 text-caption text-red-fg">沒辦法自動複製，請手動選取上面的字串。</p>}
+          <p className="mt-1.5 text-caption text-text-muted">確認前這封先占 1 封今日額度。系統不會自動重寄。</p>
         </div>
-        {copied === "failed" && <p className="mt-1 text-xs text-[#B4361F]">沒辦法自動複製，請手動選取上面的字串。</p>}
-        <p className="mt-1.5 text-xs text-ink-muted">確認前這封先占 1 封今日額度。系統不會自動重寄。</p>
+
+        {status === "sent" && (
+          <Callout tone="success">已確認寄出，這封算 1 封今日額度{demo && "（沒有存檔）"}</Callout>
+        )}
+        {status === "not_sent" && (
+          <Callout tone="info">已確認沒寄出，額度已釋放，之後可以重寄{demo && "（沒有存檔，也沒有重寄）"}</Callout>
+        )}
+
+        {status === "open" && confirmingNotSent && (
+          <Callout tone="warning" title="確定在 Gmail 搜尋不到這封嗎？如果其實有寄出，重寄會讓廠商收到兩封。">
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => { setConfirmingNotSent(false); onConfirm("not_sent"); }}>
+                確定沒寄出
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setConfirmingNotSent(false)}>
+                取消
+              </Button>
+            </div>
+          </Callout>
+        )}
       </div>
 
-      {status === "sent" && (
-        <p role="status" className="rounded-lg bg-[#E7F5EC] px-3 py-2 text-[13px] text-[#1E6B3A]">
-          已確認寄出，這封算 1 封今日額度{demo && "（示意：沒有存檔）"}
-        </p>
-      )}
-      {status === "not_sent" && (
-        <p role="status" className="rounded-lg bg-rose-soft px-3 py-2 text-[13px] text-rose-strong">
-          已確認沒寄出，額度已釋放，之後可以重寄{demo && "（示意：沒有存檔，也沒有重寄）"}
-        </p>
-      )}
-
-      {status === "open" && confirmingNotSent && (
-        <div className="flex flex-col gap-2 rounded-lg border border-[#E3B341] bg-[#FFF8E6] p-3 text-[13px]">
-          <p>確定在 Gmail 搜尋不到這封嗎？如果其實有寄出，重寄會讓廠商收到兩封。</p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => { setConfirmingNotSent(false); onConfirm("not_sent"); }}
-              className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover"
-            >
-              確定沒寄出
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmingNotSent(false)}
-              className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-
       {status === "open" && !confirmingNotSent && (
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => onConfirm("sent")}
-            className="min-h-10 rounded-lg bg-rose-strong px-3.5 font-semibold text-white hover:bg-rose-hover"
-          >
+        <div className="flex flex-wrap gap-2 border-t border-border bg-surface px-4 py-2.5">
+          <Button variant="primary" size="sm" onClick={() => onConfirm("sent")}>
             確認已寄出
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmingNotSent(true)}
-            className="min-h-10 rounded-lg border border-line-strong bg-white px-3.5 font-medium hover:border-rose-strong"
-          >
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setConfirmingNotSent(true)}>
             確認沒寄出（可重寄）
-          </button>
+          </Button>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

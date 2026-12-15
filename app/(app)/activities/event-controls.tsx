@@ -3,10 +3,20 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { Button, Callout, IconUpload, Input, Label, Select, Spinner, Textarea, buttonClass, cn } from "@/components/ui";
 import { missingRequired, proposalSizeError } from "@/lib/events/form-check";
 
 const STATUSES = ["籌備中", "招商中", "招商結束", "活動結束"] as const;
-const input = "mt-1 block w-full rounded-lg border border-line-strong bg-field px-3 py-2 placeholder:text-ink-faint focus:border-rose focus:outline-none";
+/** 標籤＋欄位（欄位放在 label 裡，維持原本的點標籤即聚焦） */
+function FieldLabel({ label, hint, className, children }: { label: React.ReactNode; hint?: React.ReactNode; className?: string; children: React.ReactNode }) {
+  return (
+    <label className={cn("flex flex-col gap-1 text-table font-medium text-text", className)}>
+      <span>{label}{hint && <span className="ml-1.5 text-caption font-normal text-text-muted">{hint}</span>}</span>
+      {children}
+    </label>
+  );
+}
+const required = <span className="ml-0.5 text-red-fg" aria-hidden="true">*</span>;
 
 async function send(url: string, body: FormData | object) {
   const res = await fetch(url, {
@@ -25,8 +35,8 @@ export function StatusSelect({ eventId, status }: { eventId: string; status: str
   const [error, setError] = useState("");
   return (
     <span className="flex items-center gap-2">
-      {error && <span className="text-xs text-[#B4361F]">{error}</span>}
-      <select
+      {error && <span role="alert" className="text-caption text-red-fg">{error}</span>}
+      <Select
         value={value}
         disabled={busy}
         aria-label="活動狀態"
@@ -46,10 +56,10 @@ export function StatusSelect({ eventId, status }: { eventId: string; status: str
             setBusy(false);
           }
         }}
-        className="rounded-lg border border-line-strong bg-field px-2 py-1 text-sm"
+        className="w-28"
       >
         {STATUSES.map((s) => <option key={s}>{s}</option>)}
-      </select>
+      </Select>
     </span>
   );
 }
@@ -117,20 +127,21 @@ export function CreateEventForm() {
   }
 
   const missing = (ok: boolean | undefined, text: string) =>
-    ok ? null : <span className="mt-1 block text-xs text-[#8A5A00]">{text}</span>;
+    ok ? null : <span className="block text-caption font-normal text-orange-fg">{text}</span>;
 
   return (
-    <div className="mt-3 space-y-4 rounded-xl border border-line bg-white px-5 py-5">
+    <div className="space-y-4 px-4 py-4">
       {done && (
-        <p role="status" className="rounded-lg bg-[#E7F5EC] px-4 py-3 text-sm text-[#1E6B3A]">
+        <Callout tone="success">
           已建立「{done.name}」，企劃書存在社團雲端的「最強一人公關部」資料夾。
           <a href={done.proposalLink} target="_blank" rel="noopener noreferrer" className="ml-1 underline">查看企劃書</a>
-        </p>
+        </Callout>
       )}
-      {error && <p role="alert" className="rounded-lg bg-[#FBECEA] px-4 py-3 text-sm">{error}</p>}
+      {error && <Callout tone="error">{error}</Callout>}
 
       <div>
-        <label className={`inline-block cursor-pointer rounded-lg px-5 py-2.5 font-medium ${file ? "border border-line-strong bg-white text-sm text-ink hover:bg-cream" : "bg-rose-strong text-white hover:bg-rose-hover"}`}>
+        <label className={buttonClass(file ? "secondary" : "primary", "md", "cursor-pointer has-disabled:pointer-events-none has-disabled:opacity-60 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-rose")}>
+          {busy === "read" ? <Spinner /> : <IconUpload />}
           {busy === "read" ? "AI 正在讀企劃書…" : file ? `重新上傳（目前：${file.name}）` : "上傳企劃書"}
           <input
             type="file"
@@ -144,44 +155,40 @@ export function CreateEventForm() {
             }}
           />
         </label>
-        {!file && <p className="mt-2 text-xs text-ink-muted">PDF，最大 4 MB。AI 會讀企劃書，整理好活動資料，你只要確認。</p>}
+        {!file && <p className="mt-2 text-caption text-text-muted">PDF，最大 4 MB。AI 會讀企劃書，整理好活動資料，你只要確認。</p>}
       </div>
 
       {found && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block text-sm sm:col-span-2">
-              活動名稱 <span className="text-rose-strong">*</span>
-              <input value={values.name} onChange={set("name")} maxLength={60} className={input} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FieldLabel className="sm:col-span-2" label={<>活動名稱{required}</>}>
+              <Input value={values.name} onChange={set("name")} maxLength={60} />
               {missing(found.name || values.name !== "", "企劃書裡沒找到活動名稱，請填上")}
-            </label>
-            <label className="block text-sm">
-              活動日期 <span className="text-rose-strong">*</span>
-              <input type="date" value={values.date} onChange={set("date")} className={input} />
+            </FieldLabel>
+            <FieldLabel label={<>活動日期{required}</>}>
+              <Input type="date" value={values.date} onChange={set("date")} />
               {missing(found.date || values.date !== "", "企劃書裡沒找到活動日期，請填上")}
-            </label>
-            <label className="block text-sm">
-              招商截止日
-              <input type="date" value={values.deadline} onChange={set("deadline")} className={input} />
+            </FieldLabel>
+            <FieldLabel label="招商截止日">
+              <Input type="date" value={values.deadline} onChange={set("deadline")} />
               {missing(found.deadline || values.deadline !== "", "企劃書裡沒寫招商截止日，有的話請補上（過了就不再建議催信）")}
-            </label>
-            <label className="block text-sm">
-              活動狀態
-              <select value={values.status} onChange={set("status")} className={input}>
+            </FieldLabel>
+            <FieldLabel label="活動狀態">
+              <Select value={values.status} onChange={set("status")}>
                 {STATUSES.map((s) => <option key={s}>{s}</option>)}
-              </select>
-            </label>
+              </Select>
+            </FieldLabel>
           </div>
           {(values.summary || values.needs) && (
-            <details className="rounded-lg bg-cream px-4 py-3 text-sm">
-              <summary className="cursor-pointer text-ink-muted">AI 從企劃書整理的活動簡介與合作需求（會寫進社團資料庫）</summary>
-              {values.summary && <p className="mt-3 whitespace-pre-wrap"><span className="text-ink-muted">活動簡介：</span>{values.summary}</p>}
-              {values.needs && <p className="mt-2 whitespace-pre-wrap"><span className="text-ink-muted">合作需求：</span>{values.needs}</p>}
+            <details className="rounded-card border border-border bg-surface px-3 py-2.5 text-table text-text">
+              <summary className="cursor-pointer text-text-muted">AI 從企劃書整理的活動簡介與合作需求（會寫進社團資料庫）</summary>
+              {values.summary && <p className="mt-3 whitespace-pre-wrap"><span className="text-text-muted">活動簡介：</span>{values.summary}</p>}
+              {values.needs && <p className="mt-2 whitespace-pre-wrap"><span className="text-text-muted">合作需求：</span>{values.needs}</p>}
             </details>
           )}
-          <button type="button" onClick={() => void create()} disabled={busy !== "" || missingRequired(values).length > 0} className="rounded-lg bg-rose-strong px-5 py-2.5 font-medium text-white hover:bg-rose-hover disabled:opacity-60">
+          <Button variant="primary" onClick={() => void create()} disabled={busy !== "" || missingRequired(values).length > 0} loading={busy === "create"}>
             {busy === "create" ? "建立中…" : "建立活動"}
-          </button>
+          </Button>
         </>
       )}
     </div>
@@ -211,9 +218,9 @@ export function EditEvent({ event }: { event: EditableEvent }) {
 
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="rounded-lg border border-line-strong px-3 py-1 text-sm hover:bg-cream">
+      <Button size="sm" onClick={() => setOpen(true)}>
         編輯
-      </button>
+      </Button>
     );
   }
 
@@ -255,25 +262,23 @@ export function EditEvent({ event }: { event: EditableEvent }) {
   }
 
   return (
-    <div className="mt-3 w-full space-y-3 rounded-lg bg-cream px-4 py-4">
-      {error && <p role="alert" className="rounded-lg bg-[#FBECEA] px-3 py-2 text-sm">{error}</p>}
+    <div className="mt-1 w-full space-y-3 rounded-card border border-border bg-canvas px-4 py-4">
+      {error && <Callout tone="error">{error}</Callout>}
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className="block text-sm sm:col-span-3">
-          活動名稱
-          <input value={values.name} onChange={set("name")} maxLength={60} className={input} />
-        </label>
-        <label className="block text-sm">
-          活動日期
-          <input type="date" value={values.date} onChange={set("date")} className={input} />
-        </label>
-        <label className="block text-sm">
-          招商截止日
-          <input type="date" value={values.deadline} onChange={set("deadline")} className={input} />
-        </label>
-        <div className="text-sm">
-          企劃書（目前 {event.proposalVersion || "無"}）
-          <label className="mt-1 block cursor-pointer rounded-lg border border-line-strong bg-white px-3 py-2 text-center hover:bg-field">
-            {busy === "read" ? "AI 正在讀新版…" : file ? `新版：${file.name}` : "上傳新版企劃書"}
+        <FieldLabel className="sm:col-span-3" label="活動名稱">
+          <Input value={values.name} onChange={set("name")} maxLength={60} />
+        </FieldLabel>
+        <FieldLabel label="活動日期">
+          <Input type="date" value={values.date} onChange={set("date")} />
+        </FieldLabel>
+        <FieldLabel label="招商截止日">
+          <Input type="date" value={values.deadline} onChange={set("deadline")} />
+        </FieldLabel>
+        <div className="flex flex-col gap-1">
+          <Label>企劃書（目前 {event.proposalVersion || "無"}）</Label>
+          <label className={buttonClass("secondary", "md", "w-full cursor-pointer has-disabled:pointer-events-none has-disabled:opacity-60 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-rose")}>
+            {busy === "read" ? <Spinner /> : <IconUpload />}
+            <span className="truncate">{busy === "read" ? "AI 正在讀新版…" : file ? `新版：${file.name}` : "上傳新版企劃書"}</span>
             <input
               type="file"
               accept="application/pdf,.pdf"
@@ -287,30 +292,27 @@ export function EditEvent({ event }: { event: EditableEvent }) {
             />
           </label>
         </div>
-        <label className="block text-sm sm:col-span-3">
-          活動簡介
-          <textarea value={values.summary} onChange={set("summary")} rows={3} maxLength={2000} className={input} />
-        </label>
-        <label className="block text-sm sm:col-span-3">
-          合作需求 <span className="text-xs text-ink-muted">寫邀約信會用到；可以增減合作方案</span>
-          <textarea value={values.needs} onChange={set("needs")} rows={4} maxLength={2000} className={input} />
-        </label>
+        <FieldLabel className="sm:col-span-3" label="活動簡介">
+          <Textarea value={values.summary} onChange={set("summary")} rows={3} maxLength={2000} />
+        </FieldLabel>
+        <FieldLabel className="sm:col-span-3" label="合作需求" hint="寫邀約信會用到；可以增減合作方案">
+          <Textarea value={values.needs} onChange={set("needs")} rows={4} maxLength={2000} />
+        </FieldLabel>
       </div>
       <div className="flex gap-2">
-        <button type="button" onClick={() => void save()} disabled={busy !== ""} className="rounded-lg bg-rose-strong px-4 py-2 text-sm font-medium text-white hover:bg-rose-hover disabled:opacity-60">
+        <Button variant="primary" onClick={() => void save()} disabled={busy !== ""} loading={busy === "save"}>
           {busy === "save" ? "儲存中…" : file ? "儲存（含新版企劃書）" : "儲存"}
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="ghost"
           onClick={() => {
             setOpen(false);
             setFile(null);
             setValues({ name: event.name, date: event.date, deadline: event.deadline, summary: event.summary, needs: event.needs });
           }}
-          className="px-3 text-sm text-ink-muted"
         >
           取消
-        </button>
+        </Button>
       </div>
     </div>
   );

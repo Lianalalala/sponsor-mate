@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
+import { buttonClass, Callout, Select } from "@/components/ui";
 import { hasImportCounts, importProblem } from "@/lib/import/client-result";
 
 type Field = "廠商名稱" | "聯絡方式" | "Email" | "電話" | "其他聯絡管道" | "聯絡窗口" | "窗口職稱" | "產業類別" | "備註";
@@ -41,9 +42,9 @@ const FIELD_HELP: Record<Field, string> = {
   備註: "",
 };
 
-const btn = "rounded-lg px-5 py-2.5 font-medium disabled:opacity-60";
-const primary = `${btn} bg-rose-strong text-white hover:bg-rose-hover`;
-const secondary = `${btn} border border-line-strong bg-white text-ink hover:bg-cream`;
+const primary = buttonClass("primary");
+const secondary = buttonClass("secondary");
+const card = "rounded-card border border-border bg-canvas px-4 py-4";
 
 class ImportReplyError extends Error {
   readonly data: unknown;
@@ -136,24 +137,24 @@ export default function VendorImport() {
 
   if (done) {
     return (
-      <section className="mt-6 rounded-2xl border border-line bg-white px-6 py-10 text-center">
-        <p className="text-lg font-medium">已匯入 {done.created} 家廠商</p>
-        <p className="mt-2 text-sm text-ink-muted">
+      <section className="rounded-card border border-border bg-canvas px-6 py-10 text-center">
+        <p className="text-title font-semibold text-text">已匯入 {done.created} 家廠商</p>
+        <p className="mt-1 text-table text-text-muted tabular-nums">
           同名合併 {done.mergedRows} 列・沒有廠商名稱跳過 {done.skippedNoName} 列・資料庫已有 {done.skippedExisting} 家沒有重複寫入
         </p>
-        <Link href="/dashboard" className={`${primary} mt-6 inline-block`}>回首頁看廠商</Link>
+        <Link href="/dashboard" className={`${primary} mt-5`}>回首頁看廠商</Link>
       </section>
     );
   }
 
   return (
-    <div className="mt-6 space-y-6">
-      {error && <p role="alert" className="rounded-lg border-l-4 border-[#B3261E] bg-[#FBECEA] px-4 py-3 text-sm">{error}</p>}
+    <div className="space-y-4">
+      {error && <Callout tone="error">{error}</Callout>}
 
-      <section className="rounded-2xl border border-line bg-white px-5 py-5">
-        <p className="font-medium">1. 選擇檔案</p>
-        <p className="mt-1 text-sm text-ink-muted">支援 .xlsx 和 .csv，最大 4 MB。檔案只在處理時讀取，不會存下來。</p>
-        <label className={`${secondary} mt-4 inline-block cursor-pointer`}>
+      <section className={card}>
+        <p className="text-body font-semibold text-text">1. 選擇檔案</p>
+        <p className="mt-1 text-table text-text-muted">支援 .xlsx 和 .csv，最大 4 MB。檔案只在處理時讀取，不會存下來。</p>
+        <label className={`${secondary} mt-3 cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-rose`}>
           {busy === "read" ? "讀取中…" : file ? `重新選擇（目前：${file.name}）` : "選擇檔案"}
           <input
             type="file"
@@ -170,30 +171,30 @@ export default function VendorImport() {
       </section>
 
       {sheet && mapping && (
-        <section className="rounded-2xl border border-line bg-white px-5 py-5">
-          <p className="font-medium">2. 系統自動對應的欄位</p>
-          <ul className="mt-3 space-y-1 text-sm">
+        <section className={card}>
+          <p className="text-body font-semibold text-text">2. 系統自動對應的欄位</p>
+          <ul className="mt-3 space-y-1 text-table">
             {fields.filter((f) => mapping[f] !== null).map((f) => (
               <li key={f}>
-                <span className="text-ink-muted">{sheet.headers[mapping[f]!] || `第 ${mapping[f]! + 1} 欄`}</span>
-                <span className="mx-2 text-ink-faint">→</span>
+                <span className="text-text-muted">{sheet.headers[mapping[f]!] || `第 ${mapping[f]! + 1} 欄`}</span>
+                <span className="mx-2 text-text-faint">→</span>
                 <span>{f}</span>
-                {f === "聯絡方式" && <span className="ml-2 text-xs text-ink-muted">（每一格自動分成 Email、電話、其他聯絡管道）</span>}
+                {f === "聯絡方式" && <span className="ml-2 text-caption text-text-muted">（每一格自動分成 Email、電話、其他聯絡管道）</span>}
               </li>
             ))}
           </ul>
-          {mapping.廠商名稱 === null && <p className="mt-3 text-sm text-[#B4361F]">找不到「廠商名稱」在哪一欄，請在下面選一下。</p>}
+          {mapping.廠商名稱 === null && <p className="mt-3 text-table text-red-fg">找不到「廠商名稱」在哪一欄，請在下面選一下。</p>}
           {!adjusting && (
-            <button type="button" onClick={() => setAdjusting(true)} className="mt-3 text-sm text-ink-muted underline-offset-4 hover:text-ink hover:underline">
+            <button type="button" onClick={() => setAdjusting(true)} className="mt-3 text-table text-text-muted underline-offset-4 hover:text-text hover:underline">
               對應有錯？手動調整
             </button>
           )}
           {adjusting && (
-          <div className="mt-4 border-t border-line pt-4">
+          <div className="mt-4 border-t border-border pt-4">
           {sheets.length > 1 && (
-            <label className="block text-sm">
+            <label className="block text-table">
               要匯入的分頁
-              <select
+              <Select
                 value={sheetIndex}
                 onChange={(e) => {
                   const i = Number(e.target.value);
@@ -201,28 +202,28 @@ export default function VendorImport() {
                   setMapping(sheets[i].guess);
                   setCheck(null);
                 }}
-                className="ml-2 rounded-lg border border-line-strong bg-field px-2 py-1"
+                className="mt-1 w-64"
               >
                 {sheets.map((s, i) => (
                   <option key={i} value={i}>{s.sheetName ?? `分頁 ${i + 1}`}（{s.rowCount} 列）</option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {fields.map((field) => (
-              <label key={field} className="block text-sm">
+              <label key={field} className="block text-table">
                 <span>
-                  {field} {field === "廠商名稱" && <span className="text-rose-strong">*</span>}
-                  {FIELD_HELP[field] && field !== "廠商名稱" && <span className="ml-1 text-xs text-ink-muted">{FIELD_HELP[field]}</span>}
+                  {field} {field === "廠商名稱" && <span className="text-red-fg">*</span>}
+                  {FIELD_HELP[field] && field !== "廠商名稱" && <span className="ml-1 text-caption text-text-muted">{FIELD_HELP[field]}</span>}
                 </span>
-                <select
+                <Select
                   value={mapping[field] ?? ""}
                   onChange={(e) => {
                     setMapping({ ...mapping, [field]: e.target.value === "" ? null : Number(e.target.value) });
                     setCheck(null);
                   }}
-                  className="mt-1 block w-full rounded-lg border border-line-strong bg-field px-3 py-2"
+                  className="mt-1"
                 >
                   <option value="">{field === "廠商名稱" ? "請選擇" : "不匯入"}</option>
                   {sheet.headers.map((header, i) => (
@@ -230,40 +231,40 @@ export default function VendorImport() {
                       {header || `第 ${i + 1} 欄`}{sheet.preview[0]?.[i] ? `（例：${sheet.preview[0][i].slice(0, 20)}）` : ""}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             ))}
           </div>
-          <button type="button" onClick={() => void commit(true)} disabled={busy !== "" || writeBlocked || mapping.廠商名稱 === null} className={`${primary} mt-5`}>
+          <button type="button" onClick={() => void commit(true)} disabled={busy !== "" || writeBlocked || mapping.廠商名稱 === null} className={`${primary} mt-4`}>
             {busy === "check" ? "計算中…" : "用這個對應重新計算"}
           </button>
           </div>
           )}
-          {busy === "check" && !adjusting && <p className="mt-3 text-sm text-ink-muted">正在計算要新增幾家廠商…</p>}
+          {busy === "check" && !adjusting && <p className="mt-3 text-table text-text-muted">正在計算要新增幾家廠商…</p>}
         </section>
       )}
 
       {check && (
-        <section className="rounded-2xl border border-line bg-white px-5 py-5">
-          <p className="font-medium">3. 確認後全部匯入</p>
-          <ul className="mt-3 space-y-1 text-sm">
-            <li>檔案共 {check.stats.totalRows} 列 → <strong className="font-medium">新增 {check.stats.created} 家廠商</strong></li>
-            <li className="text-ink-muted">名稱完全相同的合併成一家：{check.stats.mergedRows} 列</li>
-            <li className="text-ink-muted">沒有廠商名稱、跳過：{check.stats.skippedNoName} 列</li>
-            <li className="text-ink-muted">社團資料庫已經有、不重複寫入：{check.stats.skippedExisting} 家</li>
+        <section className={card}>
+          <p className="text-body font-semibold text-text">3. 確認後全部匯入</p>
+          <ul className="mt-3 space-y-1 text-table">
+            <li>檔案共 {check.stats.totalRows} 列 → <strong className="font-medium tabular-nums">新增 {check.stats.created} 家廠商</strong></li>
+            <li className="text-text-muted">名稱完全相同的合併成一家：{check.stats.mergedRows} 列</li>
+            <li className="text-text-muted">沒有廠商名稱、跳過：{check.stats.skippedNoName} 列</li>
+            <li className="text-text-muted">社團資料庫已經有、不重複寫入：{check.stats.skippedExisting} 家</li>
           </ul>
           {check.sample.length > 0 && (
             <div className="mt-4 overflow-x-auto">
-              <p className="text-xs text-ink-muted">前 {check.sample.length} 家會寫成這樣：</p>
-              <table className="mt-2 w-full min-w-[560px] text-left text-sm">
-                <thead className="text-xs text-ink-muted">
+              <p className="text-caption text-text-muted">前 {check.sample.length} 家會寫成這樣：</p>
+              <table className="mt-2 w-full min-w-[560px] text-left text-table">
+                <thead className="border-b border-border text-caption text-text-muted">
                   <tr><th className="py-1 pr-3 font-normal">廠商名稱</th><th className="pr-3 font-normal">主要聯絡方式</th><th className="pr-3 font-normal">Email</th><th className="pr-3 font-normal">電話</th><th className="font-normal">聯絡窗口</th></tr>
                 </thead>
-                <tbody className="divide-y divide-line">
+                <tbody className="divide-y divide-border">
                   {check.sample.map((s, i) => (
                     <tr key={i}>
                       <td className="py-1.5 pr-3">{s.name}</td>
-                      <td className="pr-3">{s.method || <span className="text-ink-faint">待確認</span>}</td>
+                      <td className="pr-3">{s.method || <span className="text-text-faint">待確認</span>}</td>
                       <td className="pr-3">{s.email}</td>
                       <td className="pr-3">{s.phone}</td>
                       <td>{s.contact}</td>
@@ -273,7 +274,7 @@ export default function VendorImport() {
               </table>
             </div>
           )}
-          <button type="button" onClick={() => void commit(false)} disabled={busy !== "" || writeBlocked || check.stats.created === 0} className={`${primary} mt-5`}>
+          <button type="button" onClick={() => void commit(false)} disabled={busy !== "" || writeBlocked || check.stats.created === 0} className={`${primary} mt-4`}>
             {writeBlocked ? "待核對，請勿重送" : busy === "write" ? "匯入中，請不要關閉頁面…" : `全部匯入 ${check.stats.created} 家廠商`}
           </button>
         </section>

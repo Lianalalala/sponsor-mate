@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
-import OnboardingShell, { Notice, ui } from "@/components/onboarding/shell";
+import OnboardingShell, { MiniApp, MiniTable, Notice } from "@/components/onboarding/shell";
+import { Button, ButtonLink, Callout, buttonClass, cn } from "@/components/ui";
 import { loadOnboarding } from "@/lib/onboarding/current";
 import { provisionNotice } from "@/lib/provisioning/messages";
 
@@ -22,26 +23,26 @@ export default async function DatabaseStep(props: PageProps<"/onboarding/databas
     >
       {notice && <Notice kind={notice.kind} message={notice.message} />}
       {panel?.kind === "ready" ? (
-        <div className="space-y-3">
-          <a href={panel.url} target="_blank" rel="noopener noreferrer" className={ui.secondary + " block"}>
+        <div className="space-y-2">
+          <a href={panel.url} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary", "md", "w-full")}>
             查看社團資料庫
           </a>
-          <a href="/onboarding/import" className={ui.primary + " block"}>
+          <ButtonLink href="/onboarding/import" variant="primary" className="w-full">
             下一步
-          </a>
+          </ButtonLink>
         </div>
       ) : panel?.kind === "in_progress" ? (
-        <p className="rounded-lg bg-rose-soft px-4 py-3 text-sm">正在建立中，請過一分鐘後重新整理這個頁面。</p>
+        <Callout tone="info">正在建立中，請過一分鐘後重新整理這個頁面。</Callout>
       ) : panel?.kind === "needs_review" ? (
-        <p className="rounded-lg bg-[#FBECEA] px-4 py-3 text-sm">
+        <Callout tone="error">
           上次建立時發生狀況，已暫停。請先看看社團雲端硬碟裡有沒有新的試算表（不要刪除），再聯絡專案開發者核對。
-        </p>
+        </Callout>
       ) : (
         <form method="post" action="/api/club/spreadsheet" className="space-y-4">
-          <p className="text-sm text-ink-muted">一個社團只會建立一份；按下後約需數秒，請等頁面跳轉，不用重按。</p>
-          <button type="submit" className={ui.primary}>
+          <p className="text-table text-text-muted">一個社團只會建立一份；按下後約需數秒，請等頁面跳轉，不用重按。</p>
+          <Button type="submit" variant="primary" className="w-full">
             建立資料庫
-          </button>
+          </Button>
         </form>
       )}
     </OnboardingShell>
@@ -49,21 +50,23 @@ export default async function DatabaseStep(props: PageProps<"/onboarding/databas
 }
 
 function SheetPreview() {
-  const tabs = ["① 廠商", "② 活動", "③ 往來紀錄", "④ 信件紀錄", "⑤ 舊資料暫存"];
+  const tabs = ["廠商名單", "活動紀錄", "往來紀錄", "寄信紀錄", "舊資料暫存"];
   return (
-    <div className={ui.card}>
-      <div className="grid grid-cols-3 gap-1">
-        {Array.from({ length: 12 }, (_, i) => (
-          <div key={i} className={`h-5 rounded-sm ${i < 3 ? "bg-rose-soft" : "bg-[#F7EDE2]"}`} />
-        ))}
-      </div>
-      <div className="mt-4 flex flex-wrap gap-1.5">
-        {tabs.map((tab) => (
-          <span key={tab} className="rounded-md border border-line px-2 py-1 text-xs text-ink-muted">
+    <MiniApp active="廠商">
+      <MiniTable columns={["廠商", "聯絡人", "Email", "產業"]} rows={11} />
+      <div className="mt-2 flex flex-wrap gap-1">
+        {tabs.map((tab, i) => (
+          <span
+            key={tab}
+            className={cn(
+              "rounded-control border px-1.5 py-0.5 text-caption",
+              i === 0 ? "border-border-strong bg-canvas font-medium text-text" : "border-border bg-surface text-text-muted",
+            )}
+          >
             {tab}
           </span>
         ))}
       </div>
-    </div>
+    </MiniApp>
   );
 }

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
-import OnboardingShell, { ui } from "@/components/onboarding/shell";
+import OnboardingShell, { MiniApp, MiniCard, MiniTable, quietLink } from "@/components/onboarding/shell";
+import { StatusChip, buttonClass } from "@/components/ui";
 import { loadOnboarding } from "@/lib/onboarding/current";
 
 export const metadata = { title: "匯入舊資料｜最強一人公關部" };
@@ -17,37 +18,51 @@ export default async function ImportStep() {
       back="/onboarding/database"
       title="匯入廠商資料"
       description="把歷屆的廠商名單（Excel／CSV）丟進來，確認一次欄位對應，就會整批寫進社團資料庫。目前只匯入廠商和聯絡方式。"
-      preview={<WashPreview />}
+      preview={<ImportPreview />}
     >
-      <div className="space-y-3">
-        <a href="/import" className={ui.primary + " block"}>
+      <div className="space-y-2">
+        <a href="/import" className={buttonClass("primary", "md", "w-full")}>
           開始匯入
         </a>
-        <a href="/onboarding/invite" className={ui.quiet}>
+        <a href="/onboarding/invite" className={quietLink}>
           稍後再匯入
         </a>
       </div>
-      <p className="mt-6 text-xs leading-relaxed text-ink-muted">之後也可以從首頁再進來匯入。</p>
+      <p className="mt-6 text-caption text-text-muted">之後也可以從首頁再進來匯入。</p>
     </OnboardingShell>
   );
 }
 
-function WashPreview() {
+function ImportPreview() {
+  const vendor = (name: string, contact: string) => [name, contact, <StatusChip key="s" status="unassigned" />];
   return (
-    <div className={`${ui.card} space-y-3`}>
-      {[
-        ["上傳", "Excel／CSV"],
-        ["對應欄位", "系統先猜好，你確認一次"],
-        ["檢查", "同名合併、沒有名稱的跳過"],
-        ["寫入", "① 廠商"],
-      ].map(([title, sub], i) => (
-        <div key={title} className="flex items-center gap-3">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-soft text-xs text-rose-strong">{i + 1}</span>
-          <p className="text-sm text-ink">
-            {title} <span className="text-ink-muted">・{sub}</span>
-          </p>
-        </div>
-      ))}
-    </div>
+    <MiniApp
+      active="廠商"
+      overlayClassName="top-64 -left-6"
+      overlay={
+        <MiniCard title="匯入舊資料">
+          <ol className="space-y-1.5">
+            {[
+              ["上傳", "Excel／CSV"],
+              ["對應欄位", "系統先猜好，你確認一次"],
+              ["檢查", "同名合併、沒有名稱的跳過"],
+              ["寫入", "廠商名單"],
+            ].map(([title, sub], i) => (
+              <li key={title} className="flex items-center gap-2 text-caption">
+                <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-subtle text-text-muted tabular-nums">{i + 1}</span>
+                <span className="text-text">{title}</span>
+                <span className="truncate text-text-muted">{sub}</span>
+              </li>
+            ))}
+          </ol>
+        </MiniCard>
+      }
+    >
+      <MiniTable
+        columns={["廠商", "聯絡人", "狀態"]}
+        rows={11}
+        cells={[vendor("示範咖啡", "王小明"), vendor("示範書店", "陳小華"), vendor("示範飲料", "林小美"), vendor("示範文具", "張小強")]}
+      />
+    </MiniApp>
   );
 }

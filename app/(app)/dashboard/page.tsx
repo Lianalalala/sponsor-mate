@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { IconHome, PageHeader } from "@/components/ui";
 import { homeEmptyState, NO_EMPTY_STATE, type HomeEmptyState } from "@/lib/agent/home-empty";
 import { getDb } from "@/lib/db";
 import { listEvents, type Lead } from "@/lib/events/service";
@@ -9,6 +10,7 @@ import { readProfile } from "@/lib/onboarding/store";
 
 import { requireRole } from "../require-role";
 import AgentPanel from "./agent-panel";
+import { PageSkeleton } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "首頁", robots: { index: false } };
 
@@ -33,12 +35,17 @@ async function Home() {
   const name = profile?.displayName || user.name || "";
   // 不 await：對話框先出來，空狀態入口讀完試算表再補上（AgentPanel 裡用 use() 讀）
   const emptyState = user.clubId ? emptyStateFor({ id: user.id, email: user.email, clubId: user.clubId }) : Promise.resolve(NO_EMPTY_STATE);
-  return <AgentPanel greeting={`${greetingFor(new Date())}${name ? `，${name}` : ""}。今天要處理什麼？`} emptyState={emptyState} />;
+  return (
+    <>
+      <PageHeader title="首頁" icon={<IconHome />} />
+      <AgentPanel greeting={`${greetingFor(new Date())}${name ? `，${name}` : ""}。今天要處理什麼？`} emptyState={emptyState} />
+    </>
+  );
 }
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={<p role="status" className="px-8 py-6 text-ink-muted">正在確認登入狀態…</p>}>
+    <Suspense fallback={<PageSkeleton variant="chat" title="首頁" />}>
       <Home />
     </Suspense>
   );

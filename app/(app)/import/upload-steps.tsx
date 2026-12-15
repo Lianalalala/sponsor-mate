@@ -5,6 +5,7 @@
 
 import { useState, type ChangeEvent } from "react";
 
+import { Badge, buttonClass, Select } from "@/components/ui";
 import type { ColumnMapping, ExcludedRow, WashField, WashedRow } from "@/lib/washing/pipeline";
 
 export interface MappingSuggestion {
@@ -46,10 +47,8 @@ const REQUIRED_FIELDS: { field: WashField; label: string }[] = [
   { field: "vendorName", label: "廠商名稱" },
 ];
 
-export const buttonPrimary =
-  "rounded-md bg-[#0F5C73] px-5 py-2.5 font-medium text-white hover:bg-[#0B4A5D] disabled:cursor-not-allowed disabled:bg-[#9DB4BC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5C73]";
-export const buttonQuiet =
-  "rounded-md px-3 py-2 text-[#0F5C73] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-[#0F5C73]";
+export const buttonPrimary = buttonClass("primary");
+export const buttonQuiet = buttonClass("ghost");
 
 async function postForm<T>(url: string, form: FormData): Promise<T> {
   const response = await fetch(url, { method: "POST", body: form });
@@ -140,7 +139,7 @@ export function useWashingUpload(apiBase: string) {
 
 export function PickFile({ onPickFile }: { onPickFile: (event: ChangeEvent<HTMLInputElement>) => void }) {
   return (
-    <div className="relative mt-8 border-2 border-dashed border-[#7FA6B3] bg-white hover:border-[#0F5C73] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#0F5C73]">
+    <div className="relative rounded-card border border-dashed border-border-strong bg-canvas hover:border-text-faint hover:bg-surface has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rose">
       <input
         type="file"
         accept=".xlsx,.csv"
@@ -148,9 +147,9 @@ export function PickFile({ onPickFile }: { onPickFile: (event: ChangeEvent<HTMLI
         onChange={onPickFile}
         className="absolute inset-0 cursor-pointer opacity-0"
       />
-      <div className="px-6 py-20 text-center">
-        <p className="text-xl font-medium">把舊的招商名單拖到這裡，或點一下選擇檔案</p>
-        <p className="mt-2 text-[#46636D]">支援 .xlsx 和 .csv，檔案上限 4 MB</p>
+      <div className="px-6 py-16 text-center">
+        <p className="text-heading font-medium text-text">把舊的招商名單拖到這裡，或點一下選擇檔案</p>
+        <p className="mt-1 text-table text-text-muted">支援 .xlsx 和 .csv，檔案上限 4 MB</p>
       </div>
     </div>
   );
@@ -177,53 +176,53 @@ export function MappingStep({
   const { uncertainColumns } = analysis.suggestion;
 
   return (
-    <section className="mt-8">
+    <section className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold">
+        <h2 className="text-heading font-semibold text-text">
           {analysis.fileName}，共 {analysis.rowCount} 列
         </h2>
         {analysis.sheetNames.length > 1 && (
-          <label className="flex items-center gap-2">
+          <label className="flex items-center gap-2 text-table text-text-muted">
             分頁
-            <select
+            <Select
               value={analysis.sheetIndex}
               disabled={busy}
               onChange={(event) => onChangeSheet(Number(event.target.value))}
-              className="rounded-md border border-[#7FA6B3] bg-white px-2 py-1.5"
+              className="w-44"
             >
               {analysis.sheetNames.map((name, index) => (
                 <option key={index} value={index}>
                   {name ?? `分頁 ${index + 1}`}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
       </div>
-      <p className="mt-1 text-[#46636D]">
+      <p className="mt-1 text-table text-text-muted">
         AI 已先對好每一欄，請確認欄位對應是否正確。用不到的欄位選「不匯入」。
       </p>
 
-      <div className="mt-5 divide-y divide-[#D3E2E7] bg-white">
+      <div className="mt-4 divide-y divide-border rounded-card border border-border bg-canvas">
         {analysis.headers.map((header, column) => {
           const isUncertain = uncertainColumns.includes(column);
           return (
             <div
               key={column}
-              className="grid gap-x-6 gap-y-2 px-4 py-3 md:grid-cols-[12rem_1fr_11rem] md:items-center"
+              className="grid gap-x-6 gap-y-2 px-4 py-2 text-body md:grid-cols-[12rem_1fr_11rem] md:items-center"
             >
-              <p className="font-medium">
+              <p className="font-medium text-text">
                 {header || `第 ${column + 1} 欄（沒有欄名）`}
                 {isUncertain && (
-                  <span className="ml-2 rounded bg-[#FFD667] px-1.5 py-0.5 text-sm font-normal text-[#3B2D00]">
+                  <Badge tone="yellow" className="ml-2 align-middle">
                     待確認
-                  </span>
+                  </Badge>
                 )}
               </p>
-              <p className="min-w-0 truncate text-[15px] text-[#5F7C86]">
+              <p className="min-w-0 truncate text-table text-text-muted">
                 {analysis.samples[column].join("、") || "（這欄是空的）"}
               </p>
-              <select
+              <Select
                 aria-label={`${header} 對應到`}
                 value={fields[column]}
                 onChange={(event) => {
@@ -231,7 +230,6 @@ export function MappingStep({
                   next[column] = event.target.value as WashField | "";
                   setFields(next);
                 }}
-                className="rounded-md border border-[#7FA6B3] bg-white px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-[#0F5C73]"
               >
                 <option value="">不匯入</option>
                 {FIELD_OPTIONS.map(({ field, label }) => (
@@ -239,13 +237,13 @@ export function MappingStep({
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           );
         })}
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <button type="button" className={buttonPrimary} disabled={busy || missing.length > 0} onClick={onWash}>
           開始整理
         </button>
@@ -253,7 +251,7 @@ export function MappingStep({
           換一個檔案
         </button>
         {missing.length > 0 && (
-          <p className="text-[#B3261E]">
+          <p className="text-table text-red-fg">
             還需要對應：{missing.map(({ label }) => label).join("、")}
           </p>
         )}

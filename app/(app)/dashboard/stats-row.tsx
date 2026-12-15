@@ -1,14 +1,15 @@
+import { cn } from "@/components/ui";
 import type { Stats } from "@/lib/lead-page/view";
 
 // 數字列：待審、結果不明、新廠商提案、今日已寄 n/30、待分配廠商
 
 function Stat({ label, value, suffix, alert }: { label: string; value: number; suffix?: string; alert?: boolean }) {
   return (
-    <div className={`rounded-xl border px-4 py-3.5 ${alert ? "border-[#F2C9BC] bg-[#FFF6F3]" : "border-line bg-white"}`}>
-      <dt className={`text-xs ${alert ? "text-[#9A3412]" : "text-ink-muted"}`}>{label}</dt>
-      <dd className={`mt-1 text-[26px] font-bold ${alert ? "text-[#9A3412]" : ""}`}>
+    <div className={cn("rounded-card border px-4 py-3", alert ? "border-orange-bg bg-orange-bg/40" : "border-border bg-canvas")}>
+      <dt className={cn("text-caption", alert ? "text-orange-fg" : "text-text-muted")}>{label}</dt>
+      <dd className={cn("mt-1 text-title font-semibold tabular-nums", alert ? "text-orange-fg" : "text-text")}>
         {value}
-        {suffix && <span className="text-[15px] font-medium text-ink-muted">{suffix}</span>}
+        {suffix && <span className="text-table font-normal text-text-muted">{suffix}</span>}
       </dd>
     </div>
   );

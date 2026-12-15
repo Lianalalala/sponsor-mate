@@ -26,5 +26,5 @@ async function Start(props: PageProps<"/start">) {
   return redirect(pathFor(ctx, pick(params.connect) === "ok"));
 }
 export default function StartPage(props: PageProps<"/start">) {
-  return <Suspense fallback={<p role="status">正在確認登入後的下一步…</p>}><Start {...props} /></Suspense>;
+  return <Suspense fallback={<p role="status" className="p-6 text-body text-text-muted">正在確認登入後的下一步…</p>}><Start {...props} /></Suspense>;
 }

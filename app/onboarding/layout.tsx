@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 export default function OnboardingLayout({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<p className="p-6" role="status">正在確認社團設定與登入狀態…</p>}>{children}</Suspense>;
+  return <Suspense fallback={<div role="status" aria-label="正在載入" className="flex min-h-screen items-center justify-center bg-surface"><Skeleton className="h-96 w-full max-w-5xl rounded-card" /></div>}>{children}</Suspense>;
 }

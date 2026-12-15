@@ -1,36 +1,141 @@
 @import "tailwindcss";
 
 /*
- * 配色（12/11 Liana 定：淺色、米白底配玫瑰色，來自蘇的配色）。
- * 玫瑰色 #B46A72 對米白底的對比只有 3.76:1，不夠當內文（WCAG 內文要 4.5:1），
- * 所以只當品牌色（logo、進度條、選取框）；內文用 ink，按鈕用 rose-strong 配白字。
+ * 設計 token（12/15 M1 改版：Attio 風格）。
+ * - 內容區純白、側邊欄極淺灰、1px 淺灰線、少用陰影、小圓角。
+ * - 品牌色玫瑰色：主要按鈕用 rose-strong 配白字（Liana 12/15 決定）；
+ *   其餘只用在 logo、選取中的導覽、focus 外框。rose #B46A72 對白底對比不夠當內文。
+ * - 狀態色：每種狀態一組「底色＋文字色＋圓點色」，整個 App 同一狀態永遠同一顏色
+ *   （對照表在 components/ui/status-chip.tsx）。
+ * - 頁面、元件只能用這裡的 token，不寫死色碼與字級（brand-logo 與 /dev 頁面例外）。
  */
-:root {
-  --background: #fff7e6;
-  --foreground: #4a3b3c;
-}
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-cream: #fff7e6;
-  --color-sand: #fbefe0;
-  --color-field: #fffcf6;
-  --color-line: #ead9c8;
-  --color-line-strong: #d9c3b0;
+@theme {
+  /* 中性色 */
+  --color-canvas: #ffffff;
+  --color-surface: #fafafa;
+  --color-subtle: #f4f4f5;
+  --color-hover: #f0f0f2;
+  --color-border: #e8e8eb;
+  --color-border-strong: #d4d4d8;
+  --color-text: #1d1d20;
+  --color-text-muted: #64646d;
+  --color-text-faint: #9a9aa3;
+
+  /* 品牌色（玫瑰） */
   --color-rose: #b46a72;
   --color-rose-strong: #9a4f58;
   --color-rose-hover: #84424b;
   --color-rose-soft: #f6e3e5;
-  --color-ink: #4a3b3c;
-  --color-ink-muted: #7a6a6b;
-  --color-ink-faint: #a89a9b;
-  --font-sans: system-ui, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif;
-  --font-mono: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --color-rose-subtle: #fbf2f3;
+
+  /* 狀態色：bg 淡底、fg 文字、dot 圓點 */
+  --color-gray-bg: #f1f1f3;
+  --color-gray-fg: #55555e;
+  --color-gray-dot: #9a9aa3;
+  --color-blue-bg: #eaf1fe;
+  --color-blue-fg: #1f4fb8;
+  --color-blue-dot: #3b74e8;
+  --color-yellow-bg: #fdf5d8;
+  --color-yellow-fg: #7a5a00;
+  --color-yellow-dot: #d9a300;
+  --color-purple-bg: #f2ecfd;
+  --color-purple-fg: #5b34a8;
+  --color-purple-dot: #8256d8;
+  --color-green-bg: #e7f6ec;
+  --color-green-fg: #1e6b3a;
+  --color-green-dot: #2f9e57;
+  --color-orange-bg: #fdefe3;
+  --color-orange-fg: #8f4300;
+  --color-orange-dot: #e07a1f;
+  --color-red-bg: #fdecec;
+  --color-red-fg: #a82121;
+  --color-red-dot: #d93a3a;
+
+  /* 舊名稱的別名（M13 前全部換掉後刪除） */
+  --color-background: var(--color-canvas);
+  --color-foreground: var(--color-text);
+
+  /* 字級：App 內文 14、表格 13、小標 12、頁面標題 18–20 */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.125rem;
+  --text-table: 0.8125rem;
+  --text-table--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.375rem;
+  --text-heading: 1rem;
+  --text-heading--line-height: 1.5rem;
+  --text-title: 1.125rem;
+  --text-title--line-height: 1.75rem;
+  --text-display: 1.25rem;
+  --text-display--line-height: 1.75rem;
+  /* Landing 頁用的大字 */
+  --text-hero: 3.25rem;
+  --text-hero--line-height: 1.1;
+  --text-hero-sm: 2.25rem;
+  --text-hero-sm--line-height: 1.15;
+  --text-lead: 1.125rem;
+  --text-lead--line-height: 1.75rem;
+
+  /* 圓角：按鈕、輸入框 6px；卡片 8px */
+  --radius-control: 6px;
+  --radius-card: 8px;
+
+  /* 陰影：只有彈出選單、對話框用 */
+  --shadow-popover: 0 4px 16px -2px rgb(16 16 20 / 0.08), 0 0 0 1px rgb(16 16 20 / 0.06);
+  --shadow-dialog: 0 16px 48px -8px rgb(16 16 20 / 0.18), 0 0 0 1px rgb(16 16 20 / 0.06);
+
+  /* 字型：Latin 用 Inter（next/font 注入 --font-inter），中文接系統字 */
+  --font-sans: var(--font-inter), system-ui, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --animate-skeleton: skeleton 1.4s ease-in-out infinite;
+  --animate-toast-in: toast-in 160ms ease-out;
+  --animate-panel-in: panel-in 180ms ease-out;
+}
+
+/* 舊色名別名：舊頁面還沒換完前不會一次全壞（M13 前刪除）。 */
+@theme {
+  --color-cream: var(--color-canvas);
+  --color-sand: var(--color-subtle);
+  --color-field: var(--color-canvas);
+  --color-line: var(--color-border);
+  --color-line-strong: var(--color-border-strong);
+  --color-ink: var(--color-text);
+  --color-ink-muted: var(--color-text-muted);
+  --color-ink-faint: var(--color-text-faint);
+}
+
+@keyframes skeleton {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes panel-in {
+  from { transform: translateX(16px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--color-canvas);
+  color: var(--color-text);
   font-family: var(--font-sans);
+  font-size: var(--text-body);
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* 原生 <dialog> 的背景遮罩 */
+dialog::backdrop {
+  background: rgb(16 16 20 / 0.28);
 }

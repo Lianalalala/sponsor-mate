@@ -2,7 +2,8 @@
 
 import { useActionState, useState } from "react";
 
-import Shell, { Avatar, Notice, ui } from "@/components/onboarding/shell";
+import Shell, { MiniApp, MiniTable, Notice, ReadOnlyField } from "@/components/onboarding/shell";
+import { Avatar, Button, Field, Input, Person } from "@/components/ui";
 import { PROFILE_TEXT_MAX } from "@/lib/onboarding/profile";
 import { saveProfileAction } from "../actions";
 
@@ -27,52 +28,36 @@ export function ProfileForm({
       preview={<ProfilePreview values={values} />}
     >
       {state?.error && <Notice kind="error" message={state.error} />}
-      <form action={action} className="space-y-5">
-        <div className="flex items-center gap-4">
-          <Avatar name={values.displayName || email} />
-          <p className="text-sm text-ink-muted">大頭貼先用名字的第一個字</p>
+      <form action={action} className="space-y-4">
+        <div className="flex items-center gap-3">
+          <Avatar name={values.displayName || email} size={40} />
+          <p className="text-table text-text-muted">大頭貼先用名字的第一個字</p>
         </div>
-        <label className={ui.label}>
-          名字 <span className="text-rose-strong">*</span>
-          <input name="displayName" required maxLength={PROFILE_TEXT_MAX} value={values.displayName} onChange={set("displayName")} className={ui.input} />
-        </label>
-        <label className={ui.label}>
-          職稱
-          <input name="title" maxLength={PROFILE_TEXT_MAX} value={values.title} onChange={set("title")} placeholder="公關長、公關組員" className={ui.input} />
-        </label>
-        <label className={ui.label}>
-          屆數
-          <input name="cohort" maxLength={PROFILE_TEXT_MAX} value={values.cohort} onChange={set("cohort")} placeholder="第 32 屆" className={ui.input} />
-        </label>
-        <div>
-          <p className={ui.label}>Email</p>
-          <p className="mt-1 rounded-lg border border-line bg-cream px-3 py-2.5 text-ink-muted">{email}</p>
-        </div>
-        <button type="submit" disabled={pending} className={ui.primary}>
+        <Field label="名字" required>
+          {(p) => <Input {...p} name="displayName" required maxLength={PROFILE_TEXT_MAX} value={values.displayName} onChange={set("displayName")} />}
+        </Field>
+        <Field label="職稱">
+          {(p) => <Input {...p} name="title" maxLength={PROFILE_TEXT_MAX} value={values.title} onChange={set("title")} placeholder="公關長、公關組員" />}
+        </Field>
+        <Field label="屆數">
+          {(p) => <Input {...p} name="cohort" maxLength={PROFILE_TEXT_MAX} value={values.cohort} onChange={set("cohort")} placeholder="第 32 屆" />}
+        </Field>
+        <ReadOnlyField label="Email" value={email} />
+        <Button type="submit" variant="primary" loading={pending} className="w-full">
           {pending ? "儲存中…" : "繼續"}
-        </button>
+        </Button>
       </form>
     </Shell>
   );
 }
 
 function ProfilePreview({ values }: { values: Values }) {
+  const name = values.displayName.trim() || "你的名字";
+  const sub = [values.title, values.cohort].filter(Boolean).join("・") || "職稱・屆數";
+  const me = <Person key="me" name={name} size={16} />;
   return (
-    <div className={ui.card}>
-      <div className="flex items-center gap-3">
-        <Avatar name={values.displayName || "?"} size={32} />
-        <div>
-          <p className="text-sm text-ink">{values.displayName || "你的名字"}</p>
-          <p className="text-xs text-ink-muted">{[values.title, values.cohort].filter(Boolean).join("・") || "職稱・屆數"}</p>
-        </div>
-      </div>
-      <div className={`${ui.bar} mt-4 w-4/5`} />
-      <div className={`${ui.bar} mt-2 w-3/5`} />
-      <div className={`${ui.bar} mt-2 w-2/3`} />
-      <div className="mt-4 flex gap-2">
-        <div className="h-6 flex-1 rounded-md bg-rose-soft" />
-        <div className="h-6 flex-1 rounded-md bg-[#F3E4D3]" />
-      </div>
-    </div>
+    <MiniApp active="廠商" user={{ name, sub }}>
+      <MiniTable columns={["廠商", "負責人", "最後聯絡"]} rows={10} cells={[[undefined, me], [undefined, me], [], [undefined, me]]} />
+    </MiniApp>
   );
 }

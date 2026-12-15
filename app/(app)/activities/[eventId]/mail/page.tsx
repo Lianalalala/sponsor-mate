@@ -11,7 +11,7 @@ async function Redirect({ params }: { params: PageProps<"/activities/[eventId]/m
 
 export default function Page(props: PageProps<"/activities/[eventId]/mail">) {
   return (
-    <Suspense fallback={<p className="px-8 py-6 text-ink-muted">正在前往邀約信…</p>}>
+    <Suspense fallback={<p className="px-8 py-6 text-text-muted">正在前往邀約信…</p>}>
       <Redirect params={props.params} />
     </Suspense>
   );

@@ -1,6 +1,9 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useState, useTransition } from "react";
+
+import { Button, Callout, IconPlus, Input } from "@/components/ui";
+import { Switch } from "@/components/ui/client";
 
 import { inviteFromMembersAction, removeMemberAction, setMembersCanSendAction } from "./actions";
 
@@ -13,12 +16,12 @@ export function InviteBox() {
         await action(form);
         setEmails([""]);
       }}
-      className="mt-3 space-y-2 rounded-xl border border-line bg-white px-4 py-4"
+      className="space-y-2"
     >
-      {state?.error && <p role="alert" className="text-sm text-[#B4361F]">{state.error}</p>}
-      {state?.info && <p role="status" className="text-sm text-[#1E6B3A]">{state.info}</p>}
+      {state?.error && <Callout tone="error">{state.error}</Callout>}
+      {state?.info && <Callout tone="success">{state.info}</Callout>}
       {emails.map((value, i) => (
-        <input
+        <Input
           key={i}
           name="email"
           type="email"
@@ -26,16 +29,15 @@ export function InviteBox() {
           onChange={(e) => setEmails(emails.map((v, j) => (j === i ? e.target.value : v)))}
           placeholder="member@gmail.com"
           aria-label={`組員 Email ${i + 1}`}
-          className="block w-full rounded-lg border border-line-strong bg-field px-3 py-2 placeholder:text-ink-faint focus:border-rose focus:outline-none"
         />
       ))}
-      <div className="flex flex-wrap gap-2 pt-1">
-        <button type="button" onClick={() => setEmails([...emails, ""])} className="rounded-lg border border-dashed border-line-strong px-3 py-1.5 text-sm text-ink-muted hover:text-ink">
-          ＋ 再加一位
-        </button>
-        <button type="submit" disabled={pending} className="ml-auto rounded-lg bg-rose-strong px-4 py-1.5 text-sm font-medium text-white hover:bg-rose-hover disabled:opacity-60">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <Button variant="ghost" size="sm" icon={<IconPlus size={14} />} onClick={() => setEmails([...emails, ""])}>
+          再加一位
+        </Button>
+        <Button type="submit" variant="primary" size="sm" loading={pending} className="ml-auto">
           {pending ? "加入中…" : "加入名單"}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -45,47 +47,59 @@ export function RemoveButton({ email }: { email: string }) {
   const [confirming, setConfirming] = useState(false);
   if (!confirming) {
     return (
-      <button type="button" onClick={() => setConfirming(true)} className="text-xs text-ink-muted hover:text-[#B4361F]">
+      <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
         移除
-      </button>
+      </Button>
     );
   }
   return (
-    <form action={removeMemberAction} className="flex items-center gap-2 text-xs">
+    <form action={removeMemberAction} className="flex items-center justify-end gap-1.5">
       <input type="hidden" name="email" value={email} />
-      <span className="text-[#B4361F]">確定移除？</span>
-      <button type="submit" className="rounded bg-[#B4361F] px-2 py-0.5 text-white">移除</button>
-      <button type="button" onClick={() => setConfirming(false)} className="text-ink-muted">取消</button>
+      <span className="text-caption text-red-fg">確定移除？</span>
+      <Button type="submit" variant="danger" size="sm">移除</Button>
+      <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>取消</Button>
     </form>
   );
 }
 
-/** D-034：開放組員自己審核並寄信，預設關；打開時要再確認一次 */
+/** D-034：開放組員自己審核並寄信，預設關；打開時要再確認一次，關閉直接送出 */
 export function SendSwitch({ on }: { on: boolean }) {
   const [asking, setAsking] = useState(false);
+  const [saving, startSaving] = useTransition();
   return (
     <div>
-      <div className="flex items-center gap-3">
-        <div className="flex-1">
-          <p>開放組員自己審核並寄信</p>
-          <p className="text-sm text-ink-muted">{on ? "目前開放：組員核准自己的信後就能寄出，每封仍要逐封確認。" : "目前關閉：組員的信要送給公關長審核。"}</p>
-        </div>
-        {on ? (
-          <form action={setMembersCanSendAction}>
-            <button type="submit" className="rounded-lg border border-line-strong px-3 py-1.5 text-sm hover:bg-cream">關閉</button>
-          </form>
-        ) : (
-          <button type="button" onClick={() => setAsking(true)} className="rounded-lg border border-line-strong px-3 py-1.5 text-sm hover:bg-cream">開放</button>
-        )}
-      </div>
+      <Switch
+        checked={on || asking}
+        disabled={saving}
+        label="開放組員自己審核並寄信"
+        description={on ? "目前開放：組員核准自己的信後就能寄出，每封仍要逐封確認。" : "目前關閉：組員的信要送給公關長審核。"}
+        onChange={(next) => {
+          if (next) {
+            setAsking(true);
+            return;
+          }
+          if (!on) {
+            setAsking(false);
+            return;
+          }
+          startSaving(() => setMembersCanSendAction(new FormData()));
+        }}
+      />
       {asking && !on && (
-        <form action={setMembersCanSendAction} className="mt-3 rounded-lg bg-rose-soft px-3 py-3 text-sm">
+        <form action={setMembersCanSendAction} className="mt-3">
           <input type="hidden" name="value" value="on" />
-          <p>開放後，組員寄出的信不會再經過你審核，只靠寄前檢核和組員自己逐封確認。確定要開放嗎？</p>
-          <div className="mt-2 flex gap-2">
-            <button type="submit" className="rounded bg-rose-strong px-3 py-1 text-white">確定開放</button>
-            <button type="button" onClick={() => setAsking(false)} className="px-2 text-ink-muted">取消</button>
-          </div>
+          <Callout
+            tone="warning"
+            title="開放後，組員寄出的信不會再經過你審核"
+            action={
+              <div className="flex gap-1.5">
+                <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>取消</Button>
+                <Button type="submit" variant="primary" size="sm">確定開放</Button>
+              </div>
+            }
+          >
+            只靠寄前檢核和組員自己逐封確認。確定要開放嗎？
+          </Callout>
         </form>
       )}
     </div>

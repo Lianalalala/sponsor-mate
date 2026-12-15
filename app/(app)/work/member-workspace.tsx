@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import AssistantPanel, { type AssistantMessage } from "@/components/assistant/assistant-panel";
 import MailCard, { type MailCardStatus } from "@/components/assistant/mail-card";
 import ReplyPasteCard from "@/components/assistant/reply-paste-card";
+import { Badge } from "@/components/ui";
 import {
   nextTodo, respondToText, startAction, type AssistantCard, type AssistantTurn,
 } from "@/lib/member-page/actions";
@@ -93,7 +94,7 @@ export default function MemberWorkspace({ data, canSend }: { data: MemberPageDat
           vendorName={card.vendorName}
           saved={state === "saved"}
           onSubmit={() =>
-            finishCard(item, "saved", `已記下${card.vendorName}的回覆（示意：沒有存檔）。之後這裡會整理成紀錄，並建議下一步。`)
+            finishCard(item, "saved", `已記下${card.vendorName}的回覆（沒有存檔）。`)
           }
         />
       );
@@ -112,8 +113,8 @@ export default function MemberWorkspace({ data, canSend }: { data: MemberPageDat
         demo
         onSubmit={() =>
           canSend
-            ? finishCard(item, "sent", "已寄出（示意：沒有呼叫 Gmail）。")
-            : finishCard(item, "submitted", "已送公關長審核（示意：只改了畫面）。公關長核准後才會寄出。")
+            ? finishCard(item, "sent", "已寄出（沒有呼叫 Gmail）。")
+            : finishCard(item, "submitted", "已送公關長審核（只改了畫面）。公關長核准後才會寄出。")
         }
       />
     );
@@ -127,8 +128,8 @@ export default function MemberWorkspace({ data, canSend }: { data: MemberPageDat
   }));
 
   return (
-    <div className="mx-auto flex max-w-[1440px] flex-wrap items-start gap-6 px-4 py-6 sm:px-8">
-      <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
+    <div className="mx-auto flex max-w-[1440px] flex-wrap items-start gap-5 px-4 py-5 sm:px-6">
+      <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
         <TodoList todos={data.todos} today={data.today} doneIds={doneIds} onAction={runAction} />
         <AssignmentList
           activities={data.activities}
@@ -144,9 +145,9 @@ export default function MemberWorkspace({ data, canSend }: { data: MemberPageDat
         className="h-[640px] flex-[1_1_380px] lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)]"
         badge={
           canSend ? (
-            <span className="rounded-full bg-[#E7F5EC] px-2 py-0.5 text-xs text-[#1E6B3A]">可自行寄信</span>
+            <Badge tone="green">可自行寄信</Badge>
           ) : (
-            <span className="rounded-full bg-[#F7EDE2] px-2 py-0.5 text-xs text-ink">寄信需公關長核准</span>
+            <Badge tone="gray">寄信需公關長核准</Badge>
           )
         }
       />

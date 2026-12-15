@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 
+import { Button, cn, IconSend, IconSparkle, Input } from "@/components/ui";
+
 // 共用的「公關小幫手」對話框：組員頁、之後的公關長頁都用這個。
 // 這個元件只負責顯示對話和收打字；要回什麼、出現什麼卡片由使用的頁面決定，
 // 卡片用 content 傳進來（例如 <MailCard />）。
@@ -43,31 +45,34 @@ export default function AssistantPanel({ messages, onSend, badge, placeholder, c
   }
 
   return (
-    <aside ref={ref} aria-labelledby="assistant-heading" className={`flex min-w-0 flex-col rounded-xl border border-line bg-white ${className}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
-        <h2 id="assistant-heading" className="text-base font-bold">公關小幫手</h2>
+    <aside ref={ref} aria-labelledby="assistant-heading" className={cn("flex min-w-0 flex-col rounded-card border border-border bg-canvas", className)}>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+        <h2 id="assistant-heading" className="flex items-center gap-1.5 text-body font-semibold text-text">
+          <IconSparkle className="text-text-muted" />
+          公關小幫手
+        </h2>
         {badge}
       </div>
 
-      <div role="log" aria-live="polite" aria-label="對話紀錄" className="flex flex-1 flex-col gap-3.5 overflow-y-auto p-5">
+      <div role="log" aria-live="polite" aria-label="對話紀錄" className="flex flex-1 flex-col gap-3.5 overflow-y-auto p-4 text-body">
         {messages.map((m) => {
           if (m.role === "divider") {
             return (
-              <div key={m.id} className="self-center rounded-full bg-[#F7EDE2] px-2.5 py-1 text-xs text-ink">
+              <div key={m.id} className="self-center rounded-full bg-subtle px-2.5 py-0.5 text-caption text-text-muted">
                 {m.text}
               </div>
             );
           }
           if (m.role === "user") {
             return (
-              <div key={m.id} className="max-w-[85%] self-end rounded-2xl rounded-br-sm bg-rose-strong px-3.5 py-2 text-white">
+              <div key={m.id} className="max-w-[85%] self-end rounded-card bg-subtle px-3 py-2 text-text">
                 {m.text}
               </div>
             );
           }
           return (
             <div key={m.id} className="flex max-w-full flex-col gap-2.5">
-              <p className="max-w-[92%] leading-relaxed whitespace-pre-line">{m.text}</p>
+              <p className="max-w-[92%] leading-relaxed whitespace-pre-line text-text">{m.text}</p>
               {m.content}
             </div>
           );
@@ -75,19 +80,19 @@ export default function AssistantPanel({ messages, onSend, badge, placeholder, c
         <div ref={endRef} />
       </div>
 
-      <form onSubmit={submit} className="flex gap-2 border-t border-line px-4 py-3.5">
+      <form onSubmit={submit} className="flex gap-2 border-t border-border px-3 py-3">
         <label htmlFor="assistant-input" className="sr-only">輸入訊息</label>
-        <input
+        <Input
           id="assistant-input"
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={placeholder ?? "也可以直接打字，例如：催信 青禾便當"}
-          className="min-h-11 min-w-0 flex-1 rounded-lg border border-line-strong px-3 text-ink"
+          className="min-w-0 flex-1"
         />
-        <button type="submit" className="min-h-11 rounded-lg bg-ink px-4 font-semibold text-white hover:bg-ink">
+        <Button type="submit" variant="primary" icon={<IconSend size={12} />}>
           送出
-        </button>
+        </Button>
       </form>
     </aside>
   );

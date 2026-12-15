@@ -1,6 +1,5 @@
-import Link from "next/link";
-
-import OnboardingShell, { Avatar, Notice, ui } from "@/components/onboarding/shell";
+import OnboardingShell, { MiniApp, MiniTable, Notice } from "@/components/onboarding/shell";
+import { Avatar, ButtonLink, StatusChip } from "@/components/ui";
 import { loadOnboarding } from "@/lib/onboarding/current";
 import { isAuthConfigured } from "@/lib/auth";
 import { GoogleSignIn, SwitchAccount } from "./google-sign-in";
@@ -16,7 +15,7 @@ export default async function Welcome(props: PageProps<"/onboarding">) {
       description={
         <>
           <p>最強一人公關部幫社團公關部整理廠商資料、準備招商信，每一封信都由你確認後才寄出。</p>
-          <p className="mt-3">請用你自己的 Google 帳號登入（不是社團帳號）。</p>
+          <p className="mt-2">請用你自己的 Google 帳號登入（不是社團帳號）。</p>
         </>
       }
       preview={<WelcomePreview />}
@@ -24,24 +23,26 @@ export default async function Welcome(props: PageProps<"/onboarding">) {
       {params.error && <Notice kind="error" message="登入沒有完成，請再試一次。" />}
       {user ? (
         <div className="space-y-3">
-          <div className="flex items-center gap-3 rounded-lg border border-line bg-cream px-4 py-3">
-            <Avatar name={profile?.displayName || user.name || user.email} size={36} />
+          <div className="flex items-center gap-3 rounded-card border border-border bg-surface px-3 py-2.5">
+            <Avatar name={profile?.displayName || user.name || user.email} size={32} />
             <div className="min-w-0">
-              <p className="text-sm text-ink-muted">目前登入的是</p>
-              <p className="truncate text-ink">{user.email}</p>
+              <p className="text-caption text-text-muted">目前登入的是</p>
+              <p className="truncate text-body text-text">{user.email}</p>
             </div>
           </div>
-          <Link href="/start" className={ui.primary + " block"}>
+          <ButtonLink href="/start" variant="primary" className="w-full">
             用這個帳號繼續
-          </Link>
-          <SwitchAccount />
+          </ButtonLink>
+          <div className="text-center">
+            <SwitchAccount />
+          </div>
         </div>
       ) : !isAuthConfigured() ? (
         <Notice kind="error" message="登入功能還沒設定完成，請聯絡專案開發者。（AUTH_NOT_CONFIGURED）" />
       ) : (
         <GoogleSignIn />
       )}
-      <p className="mt-6 text-xs leading-relaxed text-ink-muted">
+      <p className="mt-6 text-caption text-text-muted">
         組員請用公關長邀請的那個 Email 登入。社團的 Google 帳號只在下一步「連接社團帳號」時使用。
       </p>
     </OnboardingShell>
@@ -50,9 +51,19 @@ export default async function Welcome(props: PageProps<"/onboarding">) {
 
 function WelcomePreview() {
   return (
-    <blockquote className="max-w-xs text-center">
-      <p className="font-serif text-2xl leading-snug text-ink">「交接時不用再翻三年份的 Excel。」</p>
-      <footer className="mt-4 text-sm text-ink-muted">我們想做到的事</footer>
-    </blockquote>
+    <>
+      <p className="absolute top-12 right-10 left-10 text-title font-semibold text-text">從名單傳承到寄信，招商流程一站完成。</p>
+      <MiniApp active="廠商" className="top-32">
+        <MiniTable
+          columns={["廠商", "負責人", "狀態"]}
+          rows={10}
+          cells={[
+            ["示範咖啡", "王小明", <StatusChip key="s" status="sent" />],
+            ["示範書店", "王小明", <StatusChip key="s" status="draft" />],
+            ["示範飲料", undefined, <StatusChip key="s" status="unassigned" />],
+          ]}
+        />
+      </MiniApp>
+    </>
   );
 }

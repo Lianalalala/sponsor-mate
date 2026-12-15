@@ -7,6 +7,7 @@ import MailCard from "@/components/assistant/mail-card";
 import TaskCard from "@/components/assistant/task-card";
 import UnknownSendCard from "@/components/assistant/unknown-send-card";
 import VendorProposalCard, { type ProposalDecision } from "@/components/assistant/vendor-proposal-card";
+import { Badge, IconHome, PageHeader } from "@/components/ui";
 import {
   gmailSearchFor, nextCardId, openPendingCard, respondToLeadText, type LeadCard, type LeadTurn,
 } from "@/lib/lead-page/actions";
@@ -31,9 +32,9 @@ interface ChatItem {
 type CardResult = "sent" | "returned" | "confirmed_sent" | "confirmed_not_sent" | `proposal_${ProposalDecision}` | "saved";
 
 const PROPOSAL_DONE: Record<ProposalDecision, (name: string, existing?: string) => string> = {
-  returned: (name) => `已退回「${name}」的提案（示意：沒有存檔）。`,
-  merged: (name, existing) => `已把「${name}」併入既有的「${existing}」，不新增一筆（示意：沒有存檔）。`,
-  added: (name) => `已確認新增「${name}」（示意：沒有存檔）。之後可以到廠商頁分配負責組員。`,
+  returned: (name) => `已退回「${name}」的提案（沒有存檔）。`,
+  merged: (name, existing) => `已把「${name}」併入既有的「${existing}」，不新增一筆（沒有存檔）。`,
+  added: (name) => `已確認新增「${name}」（沒有存檔）。之後可以到廠商頁分配負責組員。`,
 };
 
 export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }) {
@@ -89,7 +90,7 @@ export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }
 
   function complete(row: PendingRow) {
     setResolved((s) => new Set(s).add(row.id));
-    setChat((c) => [...c, { id: newId(), role: "assistant", text: `已標記完成：${row.title}（示意：沒有存檔）` }]);
+    setChat((c) => [...c, { id: newId(), role: "assistant", text: `已標記完成：${row.title}（沒有存檔）` }]);
   }
 
   /** 卡片處理完：記下結果、更新額度，然後自動帶出下一件要開卡片的待處理。 */
@@ -119,7 +120,7 @@ export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }
     setAddedTasks((tasks) => [...tasks, { id: `task-${item.id}`, date, kind: "own_task", title }]);
     const diff = (Date.parse(date) - Date.parse(data.today)) / 86_400_000;
     const where = diff <= 0 ? "待處理" : diff <= UPCOMING_DAYS ? "「接下來兩週」" : "時間軸（超過兩週，先不顯示）";
-    setChat((c) => [...c, { id: newId(), role: "assistant", text: `已儲存任務「${title}」，${formatTaskDate(date)}，放進${where}（示意：重新整理後就會消失）。` }]);
+    setChat((c) => [...c, { id: newId(), role: "assistant", text: `已儲存任務「${title}」，${formatTaskDate(date)}，放進${where}（重新整理後就會消失）。` }]);
   }
 
   function renderCard(item: ChatItem) {
@@ -142,8 +143,8 @@ export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }
           demo
           review={{ submittedBy: r.submittedBy, submittedLabel: formatTime(r.submittedAt, data.today), revision: r.revision, note: r.note }}
           sendBlockedReason={quotaFull ? `今日已寄 ${stats.sentToday} / ${stats.dailyLimit} 封，額度已滿，明天才能寄。` : undefined}
-          onSubmit={() => finishCard(item, "sent", `已核准並寄出${r.vendorName}的${r.mailType}信（示意：沒有呼叫 Gmail）。今日額度 +1。`, 1)}
-          onReturn={() => finishCard(item, "returned", `已退回給${r.submittedBy}（示意：只改了畫面）。${r.submittedBy}改好重送後會再出現在待處理。`, 0)}
+          onSubmit={() => finishCard(item, "sent", `已核准並寄出${r.vendorName}的${r.mailType}信（沒有呼叫 Gmail）。今日額度 +1。`, 1)}
+          onReturn={() => finishCard(item, "returned", `已退回給${r.submittedBy}（只改了畫面）。${r.submittedBy}改好重送後會再出現在待處理。`, 0)}
         />
       );
     }
@@ -193,8 +194,8 @@ export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }
         demo
         onConfirm={(outcome) =>
           outcome === "sent"
-            ? finishCard(item, "confirmed_sent", `已確認${u.vendorName}的${u.mailType}有寄出（示意：沒有存檔）。`, sentToday ? 1 : 0)
-            : finishCard(item, "confirmed_not_sent", `已確認${u.vendorName}的${u.mailType}沒寄出，額度已釋放（示意：沒有存檔）。系統不會自動重寄；之後接上真的功能時，會回到${u.sender}的待辦，由組員決定要不要重寄。`, 0)
+            ? finishCard(item, "confirmed_sent", `已確認${u.vendorName}的${u.mailType}有寄出（沒有存檔）。`, sentToday ? 1 : 0)
+            : finishCard(item, "confirmed_not_sent", `已確認${u.vendorName}的${u.mailType}沒寄出，額度已釋放（沒有存檔）。系統不會自動重寄；之後接上真的功能時，會回到${u.sender}的待辦，由組員決定要不要重寄。`, 0)
         }
       />
     );
@@ -208,31 +209,30 @@ export default function LeadWorkspace({ data: baseData }: { data: LeadPageData }
   }));
 
   return (
-    <div className="mx-auto flex max-w-[1440px] flex-wrap items-start gap-6 px-4 py-6 sm:px-8">
-      <main className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
-        <div className="flex flex-wrap items-baseline gap-3">
-          <h1 className="text-[22px] font-bold">首頁</h1>
-          <span className="text-ink-muted">{formatTaskDate(data.today)}</span>
-        </div>
-        <StatsRow stats={stats} />
-        <div className="flex flex-wrap items-start gap-5">
-          <PendingList
-            rows={pending}
-            onOpenCard={openCard}
-            onComplete={complete}
-            onNewTask={() => handleSend("＋ 新增任務")}
-          />
-          <UpcomingList items={upcoming} today={data.today} />
-        </div>
-      </main>
-      <AssistantPanel
-        ref={panelRef}
-        messages={messages}
-        onSend={handleSend}
-        placeholder="例如：下週三提醒我跟指導老師回報進度"
-        className="h-[720px] flex-[1_1_360px] lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)]"
-        badge={<span className="rounded-full bg-[#F7EDE2] px-2 py-0.5 text-xs text-ink">公關長模式</span>}
-      />
-    </div>
+    <>
+      <PageHeader title="首頁" icon={<IconHome />} actions={<span className="text-table text-text-muted tabular-nums">{formatTaskDate(data.today)}</span>} />
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-start gap-5 px-4 py-5 sm:px-6">
+        <main className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
+          <StatsRow stats={stats} />
+          <div className="flex flex-wrap items-start gap-5">
+            <PendingList
+              rows={pending}
+              onOpenCard={openCard}
+              onComplete={complete}
+              onNewTask={() => handleSend("＋ 新增任務")}
+            />
+            <UpcomingList items={upcoming} today={data.today} />
+          </div>
+        </main>
+        <AssistantPanel
+          ref={panelRef}
+          messages={messages}
+          onSend={handleSend}
+          placeholder="例如：下週三提醒我跟指導老師回報進度"
+          className="h-[720px] flex-[1_1_360px] lg:sticky lg:top-17 lg:h-[calc(100vh-5.25rem)]"
+          badge={<Badge tone="gray">公關長模式</Badge>}
+        />
+      </div>
+    </>
   );
 }

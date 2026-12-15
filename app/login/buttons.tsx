@@ -5,10 +5,13 @@ import { useState } from "react";
 
 import { authClient } from "@/lib/auth-client";
 
+// 樣式和 components/ui/button 的 primary／ghost 一致；這裡不 import 元件，
+// 因為 lib/__tests__/auth-buttons.test.ts 直接轉譯這個檔案，要求按鈕是原生 <button>。
+const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose";
 const primary =
-  "rounded-md bg-[#0F5C73] px-5 py-2.5 font-medium text-white hover:bg-[#0B4A5D] disabled:bg-[#9DB4BC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5C73]";
+  "inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-control bg-rose-strong px-3 text-body font-medium text-canvas transition-colors hover:bg-rose-hover disabled:opacity-50 " + focus;
 const quiet =
-  "rounded-md py-2 text-[#0F5C73] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-[#0F5C73]";
+  "inline-flex h-7 items-center rounded-control px-2 text-table text-text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-50 " + focus;
 
 export function SignInButton({ callbackURL = "/" }: { callbackURL?: "/" | "/start" }) {
   const [busy, setBusy] = useState(false);
@@ -35,7 +38,7 @@ export function SignInButton({ callbackURL = "/" }: { callbackURL?: "/" | "/star
     >
       {busy ? "正在前往 Google…" : "使用 Google 帳號登入"}
     </button>
-    {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
+    {error && <p role="alert" className="mt-2 text-table text-red-fg">{error}</p>}
     </>
   );
 }
@@ -61,7 +64,7 @@ export function SignOutButton({ label = "登出" }: { label?: string }) {
     >
       {busy ? "正在登出…" : label}
     </button>
-    {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
+    {error && <p role="alert" className="mt-2 text-table text-red-fg">{error}</p>}
     </>
   );
 }
