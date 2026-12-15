@@ -15,6 +15,9 @@ import { sendStatusByDraft } from "../mail-send-store/status.ts";
 import { DAILY_SEND_LIMIT } from "../rules/daily-limit.ts";
 import { toTaipeiDate } from "../rules/time.ts";
 import { previewVendor, previewVendorUpdate, type VendorPatch, type VendorPreview } from "../vendors/add.ts";
+import { listAssignments } from "../assignments/store.ts";
+import { listRoster } from "../members-page/roster.ts";
+import { assignmentTools, type AgentMember, type AssignmentCard } from "./assignment-tools.ts";
 import { createEventCardFor, type CreateEventCard } from "./create-event-card.ts";
 
 export interface ChatTurn {
@@ -50,6 +53,8 @@ export interface AgentReply {
   vendorUpdates: VendorUpdateCard[];
   /** 建立活動卡片：公關長在卡片上傳企劃書、按「建立活動」才會寫進活動紀錄（Agent 自己不能建立） */
   createEvent: CreateEventCard | null;
+  /** 分配確認卡：公關長按「確認分配」才會寫入（M7） */
+  assignments: AssignmentCard[];
 }
 export interface VendorUpdateCard {
   id: string;
@@ -78,6 +83,9 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
   const vendorCards: VendorPreview[] = [];
   const updateCards: VendorUpdateCard[] = [];
   let createEventCard: CreateEventCard | null = null;
+  const assignmentCards: AssignmentCard[] = [];
+  let vendorCache: ReturnType<typeof loadVendors> | null = null;
+  const vendorsOnce = () => (vendorCache ??= loadVendors(lead));
   let eventNames: Map<string, string> | null = null;
 
   async function events() {
@@ -91,6 +99,14 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
   };
 
   const tools = {
+    ...assignmentTools({
+      actorEmail: lead.email,
+      loadVendors: vendorsOnce,
+      loadEvents: () => events(),
+      listMembers: async () => (await listRoster(db, lead.clubId)).map((m): AgentMember => ({ email: m.email, name: m.displayName || m.email, role: m.role })),
+      listAssignments: async (eventId) => (await listAssignments(db, lead.clubId, eventId)).map((a) => ({ vendorId: a.vendorId, assigneeEmail: a.assigneeEmail })),
+    }, assignmentCards),
+
     list_events: tool({
       description: "列出社團這學期的活動（不含歷史活動）：活動ID、名稱、日期、狀態、企劃書版本。",
       inputSchema: jsonSchema<Record<string, never>>({ type: "object", properties: {}, additionalProperties: false }),
@@ -284,6 +300,7 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
       "需要活動的事（例如寫邀約信、列活動）先用 list_events 查；工具回說沒有任何活動時，回答「目前還沒有任何活動，先建立一個活動吧！」，卡片會自動顯示在你的回答下方。沒呼叫 list_events 就不能說沒有活動。",
       "使用者說要建立活動時用 show_create_event_card。你不能自己建立活動，也不要問活動名稱、日期，卡片上會讓他上傳企劃書、確認欄位。不要說活動已經建立。",
       "收到「我剛在卡片上建立好活動」的訊息時：先用 list_events 確認，再直接接著做他原本的要求（例如寫邀約信就直接寫、出信件卡片），不要再問一次；原本的要求只是建立活動時，回覆活動已建立並建議下一步（例如寫邀約信）。",
+      "使用者要把廠商分給某人（含他自己）時用 propose_assignment；要平均分給大家時用 suggest_assignment（分法由程式算好）。兩者都只顯示確認卡，要使用者按確認才寫入，所以不要說已經分配完成。不知道活動或廠商ID就先用 list_events、list_vendors 查。",
       "回答裡不要出現 ①②③④⑤ 這類資料表編號，改說廠商名單、活動紀錄、往來紀錄、寄信紀錄、舊資料封存區。",
       "不要用任何 Markdown 語法（包括 **粗體**、# 標題、表格）；需要列點時用「・」開頭的短句。",
     ].join("\n"),
@@ -308,5 +325,5 @@ export async function runAgent(input: { lead: Lead & { name: string }; model: La
   }
 
   const text = result.text.replace(/\*\*(.+?)\*\*/gu, "$1").trim();
-  return { text: text || "我沒有找到可以回答的內容，可以換個說法再問一次嗎？", links: [...links.values()], drafts, vendors: vendorCards, vendorUpdates: updateCards, createEvent: createEventCard };
+  return { text: text || "我沒有找到可以回答的內容，可以換個說法再問一次嗎？", links: [...links.values()], drafts, vendors: vendorCards, vendorUpdates: updateCards, createEvent: createEventCard, assignments: assignmentCards };
 }

@@ -206,6 +206,16 @@ export interface Database {
     resolved_by: string | null;
     resolved_at: Date | null;
   };
+  /** B 線 M7：分配廠商（以活動為單位，(club_id, event_id, vendor_id) 唯一）；ID 是社團試算表上的 ID */
+  vendor_assignment: {
+    club_id: string;
+    event_id: string;
+    vendor_id: string;
+    /** 一律小寫 */
+    assignee_email: string;
+    assigned_by: string;
+    assigned_at: CreatedAt;
+  };
 }
 
 export type ImportBatchStatus = "in_progress" | "needs_review" | "completed" | "released";

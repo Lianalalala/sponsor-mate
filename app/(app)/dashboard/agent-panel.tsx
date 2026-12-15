@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Fragment, Suspense, use, useEffect, useRef, useState } from "react";
 
+import AssignmentCard from "@/components/assistant/assignment-card";
 import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
+import type { AssignmentCard as AssignmentCardData } from "@/lib/agent/assignment-tools";
 import { GuideCards, ImportDoneNotice } from "@/components/assistant/home-guide";
 import { resumeMessage } from "@/lib/agent/create-event-card";
 import { importDoneCount, type HomeEmptyState } from "@/lib/agent/home-empty";
@@ -52,6 +54,8 @@ interface Turn {
   resumeFor?: string;
   /** 建立活動後自動送出的接續訊息：畫面上只顯示成小字 */
   note?: string;
+  /** 分配確認卡（M7） */
+  assignments?: AssignmentCardData[];
 }
 interface VendorUpdateProposal {
   id: string;
@@ -72,6 +76,7 @@ const SUGGESTIONS = [
   "有哪些已核准、還沒寄出的邀約信？",
   "幫最近的活動寫邀約信給還沒聯絡的廠商",
   "今天還能寄幾封信？",
+  "把還沒分配的廠商平均分給大家",
 ];
 
 export default function AgentPanel({ greeting, emptyState }: { greeting: string; emptyState: Promise<HomeEmptyState> }) {
@@ -108,7 +113,7 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
       if (!res.ok) throw new Error(data.error ?? "Agent 暫時沒辦法回答，請稍後再試。");
       setTurns([...next, {
         role: "assistant", content: data.text, links: data.links, drafts: data.drafts, vendors: data.vendors, vendorUpdates: data.vendorUpdates,
-        createEvent: data.createEvent ?? null,
+        createEvent: data.createEvent ?? null, assignments: data.assignments,
         // 接續訊息不再當成「原本的要求」，避免建立第二個活動後又重複一次
         resumeFor: note ? "" : content,
       }]);
@@ -152,6 +157,9 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
                     <CreateEventCard
                       onCreated={(event: CreatedEvent) => void send(resumeMessage(event, turn.resumeFor ?? ""), `已建立活動「${event.name}」`)}
                     />
+                  )}
+                  {turn.assignments && turn.assignments.length > 0 && (
+                    <ul className="space-y-3">{turn.assignments.map((a, j) => <AssignmentCard key={`${a.eventId}-${j}`} card={a} />)}</ul>
                   )}
                   {turn.vendorUpdates && turn.vendorUpdates.length > 0 && (
                     <ul className="space-y-3">{turn.vendorUpdates.map((u) => <VendorUpdateCard key={u.id} update={u} />)}</ul>

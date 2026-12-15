@@ -3,13 +3,19 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/ui";
-import { CATALOG_KINDS, CATALOG_LABELS, getWorkspaceCatalog, type CatalogKind } from "@/lib/workspace/catalog";
+import { CATALOG_KINDS, CATALOG_LABELS, contactStopLabel, getWorkspaceCatalog, type CatalogKind } from "@/lib/workspace/catalog";
 import CatalogNotice from "../catalog-notice";
 import CatalogView from "../catalog-view";
 import VendorAddForm from "../vendor-add-form";
 import VendorEditForm from "../vendor-edit-form";
 import { PageSkeleton } from "@/components/ui/skeleton";
+import { listAssignments } from "@/lib/assignments/store";
+import { buildVendorRows, pickEvent } from "@/lib/assignments/vendor-rows";
+import { getDb } from "@/lib/db";
+import { listRoster } from "@/lib/members-page/roster";
+import { loadDraftSummaries } from "@/lib/tasks/drafts";
 import { requireRole } from "../../require-role";
+import VendorsTable from "../vendors-table";
 
 export const metadata: Metadata = { title: "社團資料", robots: { index: false, follow: false } };
 
@@ -36,6 +42,34 @@ async function CatalogContent(props: PageProps<"/workspace/[kind]">) {
     id: selected.id, name: v["廠商名稱"] ?? "", email: v["Email"] ?? "", phone: v["電話"] ?? "",
     contactPerson: v["聯絡窗口"] ?? "", note: v["備註"] ?? "", stopContact: v["廠商主動要求停止聯絡"] === "是",
   }} /> : null;
+  // M7：廠商頁改成 Attio 式表格（分配、狀態、詳情面板）；活動、往來紀錄維持原本的查閱畫面
+  if (kind === "vendors" && result.user.clubId) {
+    const clubId = result.user.clubId;
+    const db = getDb();
+    const events = result.catalog.activities.rows.map((r) => ({ id: r.id, name: r.values["活動名稱"] || r.id, status: r.values["活動狀態"] ?? "" }));
+    const eventId = pickEvent(events, typeof search.activity === "string" ? search.activity : null);
+    const [assignments, drafts, roster] = await Promise.all([
+      listAssignments(db, clubId), loadDraftSummaries(db, clubId), listRoster(db, clubId),
+    ]);
+    const rows = buildVendorRows({
+      vendors: result.catalog.vendors.rows.map((r) => ({
+        id: r.id, name: r.values["廠商名稱"] ?? r.id, email: r.values["Email"] ?? "", phone: r.values["電話"] ?? "",
+        contactMethod: r.values["主要聯絡方式"] ?? "", contactInfo: r.values["主要聯絡資訊"] ?? "", contactPerson: r.values["聯絡窗口"] ?? "",
+        note: r.values["備註"] ?? "", stopContact: contactStopLabel(r) === "停止聯絡",
+      })),
+      events, assignments, drafts, eventId,
+    });
+    return <VendorsTable
+      rows={rows}
+      events={events.filter((e) => e.status !== "歷史").map(({ id, name }) => ({ id, name }))}
+      eventId={eventId}
+      members={roster.map((m) => ({ email: m.email, name: m.displayName || m.email }))}
+      me={user.email.toLowerCase()}
+      role={user.role}
+      addButton={canAdd ? (selected ? edit : <VendorAddForm />) : undefined}
+      initialSelectedId={selected?.id}
+    />;
+  }
   // 新增／修改廠商的按鈕放在頁首右側，按下後用對話框填寫
   return <>
     <PageHeader title={title} actions={canAdd ? (selected ? edit : <VendorAddForm />) : undefined} />
