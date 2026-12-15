@@ -3,7 +3,7 @@
 import { useActionState, useState, useTransition } from "react";
 
 import { Badge, Button, Callout, IconPlus, Input } from "@/components/ui";
-import { ConfirmDialog, Switch, useToast } from "@/components/ui/client";
+import { ConfirmDialog, SubmitButton, Switch, useToast } from "@/components/ui/client";
 
 import { inviteFromMembersAction, removeMemberAction, setMembersCanSendAction } from "./actions";
 
@@ -56,7 +56,7 @@ export function RemoveButton({ email }: { email: string }) {
     <form action={removeMemberAction} className="flex items-center justify-end gap-1.5">
       <input type="hidden" name="email" value={email} />
       <span className="text-caption text-red-fg">確定移除？</span>
-      <Button type="submit" variant="danger" size="sm">移除</Button>
+      <SubmitButton variant="danger" size="sm" pendingLabel="移除中…">移除</SubmitButton>
       <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>取消</Button>
     </form>
   );

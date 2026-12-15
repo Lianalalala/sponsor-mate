@@ -6,6 +6,7 @@ import { AssignmentSection, MailSection } from "./cards";
 import { CLUB, LEAD, LEAD_BADGE } from "./data";
 import { AnchorNav } from "./frame";
 import { PreviewGuard } from "./guard";
+import EventsSection from "./events";
 import HomeSection from "./home";
 import ImportSection from "./import";
 import { DangerSection, MembersSection } from "./settings";
@@ -32,6 +33,7 @@ export default function PreviewApp() {
         <AnchorNav />
         <HomeSection />
         <ImportSection />
+        <EventsSection />
         <VendorsSection />
         <AssignmentSection />
         <TasksSection />

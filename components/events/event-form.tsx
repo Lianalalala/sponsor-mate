@@ -36,6 +36,7 @@ export function EventForm({
   extraActions,
   className,
   actionsClassName,
+  demo,
 }: {
   /** md：活動頁；sm：首頁 Agent 卡片 */
   size?: "sm" | "md";
@@ -44,11 +45,15 @@ export function EventForm({
   extraActions?: (busy: boolean) => ReactNode;
   className?: string;
   actionsClassName?: string;
+  /** 只給 /dev/preview：直接顯示「AI 讀完企劃書」之後的欄位，按「建立活動」不送出 */
+  demo?: { values: Partial<Values>; onSubmit: () => void };
 }) {
-  const [file, setFile] = useState<File | null>(null);
-  const [values, setValues] = useState<Values>(EMPTY);
+  const [file, setFile] = useState<File | null>(() => (demo ? new File([], "示範企劃書.pdf") : null));
+  const [values, setValues] = useState<Values>(() => ({ ...EMPTY, ...demo?.values }));
   /** 企劃書裡有寫的欄位；null 代表還沒讀企劃書（欄位不出現） */
-  const [found, setFound] = useState<{ name: boolean; date: boolean; deadline: boolean } | null>(null);
+  const [found, setFound] = useState<{ name: boolean; date: boolean; deadline: boolean } | null>(
+    () => (demo ? { name: Boolean(demo.values.name), date: Boolean(demo.values.date), deadline: Boolean(demo.values.deadline) } : null),
+  );
   /** 使用者動過活動簡介或合作需求（包含清空）；建立時告訴伺服器不要再用 AI 補 */
   const [briefEdited, setBriefEdited] = useState(false);
   const [busy, setBusy] = useState<"" | "read" | "create">("");
@@ -91,6 +96,7 @@ export function EventForm({
   const missing = missingRequired(values);
 
   async function create() {
+    if (demo) return demo.onSubmit();
     if (lock.current || !file || missing.length > 0) return;
     lock.current = true;
     setBusy("create");

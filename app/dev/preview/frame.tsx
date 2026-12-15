@@ -7,6 +7,7 @@ import { cn, PageHeader } from "@/components/ui";
 export const SECTIONS = [
   { id: "home", label: "首頁" },
   { id: "import", label: "匯入" },
+  { id: "events", label: "建立活動" },
   { id: "vendors", label: "廠商" },
   { id: "assignment", label: "分配確認卡" },
   { id: "tasks", label: "待辦" },
