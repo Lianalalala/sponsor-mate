@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { cn } from "./cn";
 
 /** 載入中的灰色塊 */
@@ -21,15 +23,37 @@ export function TableSkeleton({ rows = 8, cols = 4, className }: { rows?: number
   );
 }
 
-/** 頁面骨架：PageHeader（48px）＋內容。給各 route 的 loading.tsx 用。 */
-export function PageSkeleton({ variant = "table", title }: { variant?: "table" | "list" | "chat" | "form"; title?: string }) {
+/**
+ * 頁面骨架：PageHeader（48px）＋內容。給各 route 的 loading.tsx 用。
+ * F3：只換掉內容區，側邊欄在 layout 不動；頁首要跟真正的 PageHeader 一致（圖示、有沒有右側按鈕、內容寬度），換上時才不會跳動。
+ * icon／actions／width 是後加的選填參數，不填時跟原本一樣。
+ */
+export function PageSkeleton({
+  variant = "table",
+  title,
+  icon,
+  actions = true,
+  width = "wide",
+}: {
+  variant?: "table" | "list" | "chat" | "form";
+  title?: string;
+  /** 跟該頁 PageHeader 的 icon 一樣 */
+  icon?: ReactNode;
+  /** 該頁 PageHeader 右側有沒有按鈕 */
+  actions?: boolean;
+  /** 跟該頁 PageBody 的 width 一樣 */
+  width?: "wide" | "narrow";
+}) {
   return (
     <div role="status" aria-label={title ? `正在載入${title}` : "正在載入"}>
-      <div className="flex h-12 items-center justify-between border-b border-border px-4 sm:px-6">
-        {title ? <span className="text-body font-semibold text-text">{title}</span> : <Skeleton className="h-4 w-24" />}
-        <Skeleton className="h-7 w-20" />
+      <div className="sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b border-border bg-canvas px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-1.5 text-body">
+          {icon && <span className="text-text-muted">{icon}</span>}
+          {title ? <span className="font-semibold text-text">{title}</span> : <Skeleton className="h-4 w-24" />}
+        </div>
+        {actions && <Skeleton className="h-7 w-20" />}
       </div>
-      <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6">
+      <div className={cn("mx-auto px-4 py-5 sm:px-6", width === "narrow" ? "max-w-3xl" : "max-w-6xl")}>
         {variant === "table" && (
           <>
             <div className="mb-3 flex gap-2">

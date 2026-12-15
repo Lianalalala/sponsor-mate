@@ -81,7 +81,7 @@ export default function AssignmentCard({ card }: { card: CardData }) {
         </div>
         {state === "open" && (
           <div className="flex gap-2 border-t border-border bg-surface px-4 py-2.5">
-            <Button variant="primary" size="sm" disabled={busy || plan.length === 0} onClick={() => void confirm()}>
+            <Button variant="primary" size="sm" loading={busy} disabled={plan.length === 0} onClick={() => void confirm()}>
               {busy ? "分配中…" : card.kind === "plan" ? "全部確認" : "確認分配"}
             </Button>
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => setState("cancelled")}>取消</Button>

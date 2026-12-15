@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { startTransition, useState } from "react";
 
 import { Avatar } from "@/components/ui/avatar";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { IconLogout, IconUser } from "@/components/ui/icons";
+import { startRouteProgress } from "@/components/ui/route-progress";
 import { authClient } from "@/lib/auth-client";
 
 // Landing 頁右上角（已登入）的頭像選單：切換帳號、登出。
@@ -21,8 +22,11 @@ export function AccountMenu({ name, email }: { name: string; email: string }) {
     try {
       const result = await authClient.signOut();
       if (result.error) throw new Error();
-      router.replace(next);
-      router.refresh();
+      startRouteProgress();
+      startTransition(() => {
+        router.replace(next);
+        router.refresh();
+      });
     } catch {
       setError("登出沒有完成，請稍後再試。");
     }

@@ -1,15 +1,17 @@
 // 「連接社團帳號」的兩個網址要做的事（D-020、D-027）。只能在伺服器端 import。
 //
 //   POST /api/club/connect/start     首頁表單送出社團名稱 → 檢查 → 設 cookie → 導去 Google
-//   GET  /api/club/connect/callback  Google 帶回授權碼 → 驗證 → 換 token → 寫進資料庫 → 回首頁
+//   GET  /api/club/connect/callback  Google 帶回授權碼 → 驗證 → 換 token → 寫進資料庫 → 回 onboarding
 //
 // 用到的外部東西（登入資訊、資料庫、Google、時間）都由 ConnectDeps 傳進來，
 // 正式環境在 lib/club-connect/deps.ts 組好；測試時換成假的，就能把每條路徑都跑一遍。
 //
-// 結果一律導回首頁，用 ?connect=ok 或 ?connect_error=<代碼> 告訴首頁要顯示哪段固定訊息；
+// 結果直接導回 onboarding（F3：不經過「/」，避免閃一下 Landing 頁）：成功 → /start?connect=ok，
+// 失敗 → /onboarding/club?connect_error=<代碼>，由頁面顯示固定訊息（路徑規則在 lib/onboarding/result-redirect.ts）；
 // 網址上不會出現 token、授權碼、email 或錯誤細節。紀錄（console）只記錯誤代碼。
 
 import { validateClubName } from "../club-name.ts";
+import { connectResultPath } from "../onboarding/result-redirect.ts";
 import type { Membership } from "../members.ts";
 import type { CompleteConnectionInput, CompleteConnectionResult } from "./complete.ts";
 import {
@@ -92,10 +94,7 @@ function redirect(location: string, setCookie?: string): Response {
 }
 
 function home(config: ClubConnectConfig, result: { ok: true } | { error: ConnectResultCode }): string {
-  const url = new URL("/", config.baseUrl);
-  if ("ok" in result) url.searchParams.set("connect", "ok");
-  else url.searchParams.set("connect_error", result.error);
-  return url.toString();
+  return new URL(connectResultPath(result), config.baseUrl).toString();
 }
 
 const isSecure = (config: ClubConnectConfig) => config.baseUrl.startsWith("https://");

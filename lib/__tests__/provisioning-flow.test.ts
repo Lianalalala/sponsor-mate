@@ -71,7 +71,8 @@ function location(response: Response) {
   assert.equal(response.headers.get("cache-control"), "no-store");
   const url = new URL(response.headers.get("location") ?? "");
   assert.equal(url.origin, BASE);
-  assert.equal(url.pathname, "/");
+  // F3：直接導回「建立資料庫」那一頁，不經過「/」（不閃 Landing）
+  assert.equal(url.pathname, "/onboarding/database");
   return url;
 }
 

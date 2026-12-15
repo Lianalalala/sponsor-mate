@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { cn } from "@/components/ui/cn";
 import { IconArrowRight, IconSearch, IconSparkle } from "@/components/ui/icons";
 import { Kbd } from "@/components/ui/kbd";
+import { startRouteProgress } from "@/components/ui/route-progress";
 import { askAgentHref, filterPaletteItems, pageItems, type PaletteItem } from "@/lib/command/palette";
 import type { MemberRole } from "@/lib/members";
 
@@ -87,7 +88,9 @@ export function CommandPalette({ role, records = [], canAskAgent, open: openProp
   const run = (row: Row | undefined) => {
     if (!row) return;
     setOpen(false);
-    router.push(row.kind === "ask" ? row.href : row.item.href);
+    const href = row.kind === "ask" ? row.href : row.item.href;
+    startRouteProgress();
+    startTransition(() => router.push(href));
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

@@ -34,8 +34,10 @@ function useAfterDone(state: DangerState) {
     (async () => {
       // 重設社團後登出（帳號還在，再登入會從 onboarding 第一步開始）；刪帳號時伺服器已清掉登入 cookie
       if (state.done === "club_reset") await authClient.signOut().catch(() => undefined);
-      router.replace("/");
-      router.refresh();
+      startTransition(() => {
+        router.replace("/");
+        router.refresh();
+      });
     })();
   }, [state, router]);
 }

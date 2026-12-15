@@ -1,4 +1,4 @@
-// 首頁依 ?connect=ok／?connect_error=<代碼> 顯示的固定訊息。
+// onboarding 依 ?connect=ok／?connect_error=<代碼> 顯示的固定訊息。
 // 網址上的代碼是使用者可以自己改的，所以只認得清單裡的代碼，其他一律不顯示，也不會把網址內容印到畫面上。
 
 import type { ConnectResultCode } from "./flow.ts";

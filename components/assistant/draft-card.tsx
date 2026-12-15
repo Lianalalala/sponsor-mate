@@ -159,7 +159,7 @@ export default function DraftCard({ draft: initial, onChanged, defaultCollapsed 
               <Field label="主旨">{(p) => <Input {...p} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={150} />}</Field>
               <Field label="內文">{(p) => <Textarea {...p} value={body} onChange={(e) => setBody(e.target.value)} rows={14} />}</Field>
               <div className="flex gap-2">
-                <Button variant="primary" size="sm" disabled={busy || !subject.trim() || !body.trim()} onClick={() => void saveEdit()}>
+                <Button variant="primary" size="sm" loading={busy} disabled={!subject.trim() || !body.trim()} onClick={() => void saveEdit()}>
                   {busy ? "儲存中…" : draft.approved ? "儲存（要重新核准）" : "儲存"}
                 </Button>
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEditing(false); setSubject(draft.subject); setBody(draft.body); }}>取消</Button>
@@ -178,11 +178,11 @@ export default function DraftCard({ draft: initial, onChanged, defaultCollapsed 
         {open && !editing && (
           <div className="flex flex-wrap items-center gap-2 border-t border-border bg-surface px-4 py-2.5">
             {draft.mode === "submit" ? (
-              <Button variant="primary" size="sm" icon={<IconCheck size={12} />} disabled={busy} onClick={() => void submit()}>
+              <Button variant="primary" size="sm" icon={<IconCheck size={12} />} loading={busy} onClick={() => void submit()}>
                 {busy ? "送出中…" : "送公關長審核"}
               </Button>
             ) : canSend ? (
-              <Button variant="primary" size="sm" icon={<IconSend size={12} />} disabled={busy} onClick={() => setConfirmSend(true)}>
+              <Button variant="primary" size="sm" icon={<IconSend size={12} />} loading={busy} onClick={() => setConfirmSend(true)}>
                 {busy ? "寄送中…" : draft.approved ? "寄出" : "核准並寄出"}
               </Button>
             ) : null}
@@ -214,7 +214,7 @@ export default function DraftCard({ draft: initial, onChanged, defaultCollapsed 
         footer={
           <>
             <Button onClick={() => setRejecting(false)} disabled={busy}>取消</Button>
-            <Button variant="primary" onClick={() => void reject()} disabled={busy || !note.trim() || note.trim().length > 200}>退回</Button>
+            <Button variant="primary" onClick={() => void reject()} loading={busy} disabled={!note.trim() || note.trim().length > 200}>退回</Button>
           </>
         }
       >

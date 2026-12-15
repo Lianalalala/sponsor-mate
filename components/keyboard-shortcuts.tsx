@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 import { Dialog } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
+import { startRouteProgress } from "@/components/ui/route-progress";
 import { nextShortcut, SHORTCUT_LIST, type ShortcutState } from "@/lib/command/palette";
 import type { MemberRole } from "@/lib/members";
 
@@ -36,7 +37,11 @@ export function KeyboardShortcuts({ role }: { role: MemberRole }) {
       if (!result.action) return;
       e.preventDefault();
       if (result.action.kind === "help") setHelp(true);
-      else router.push(result.action.href);
+      else {
+        const href = result.action.href;
+        startRouteProgress();
+        startTransition(() => router.push(href));
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

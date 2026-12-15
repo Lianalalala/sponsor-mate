@@ -1,12 +1,13 @@
 // 「建立資料庫」按鈕送到 POST /api/club/spreadsheet 後要做的事。只能在伺服器端 import。
 //
 //   檢查表單來自自己的網站 → 交給蘇的 provisionClubSpreadsheet（權限、登記、建表、綁定）
-//   → 依結果導回首頁
+//   → 依結果導回 onboarding 的「建立資料庫」步驟
 //
 // 用到的外部東西（登入資訊、資料庫、社團 token、Google）都由 ProvisionHttpDeps 傳進來，
 // 正式環境在 lib/provisioning/deps.ts 組好；測試時換成假的。
 //
-// 結果一律導回首頁，用 ?sheet=<狀態> 或 ?sheet_error=<代碼> 告訴首頁要顯示哪段固定訊息；
+// 結果直接導回 /onboarding/database（F3：不經過「/」，避免閃一下 Landing 頁），
+// 用 ?sheet=<狀態> 或 ?sheet_error=<代碼> 告訴那一頁要顯示哪段固定訊息；
 // 網址和紀錄（console）都不會出現 token、試算表 ID、社團名稱或錯誤原文。
 
 import type { MemberRole } from "../members.ts";
@@ -16,6 +17,7 @@ import {
   type ProvisioningResult,
   type ProvisioningStore,
 } from "../sheets/provisioning.ts";
+import { provisionResultPath } from "../onboarding/result-redirect.ts";
 
 /** 由已驗證的 Session 和資料庫名單得出，不採用前端送來的任何資料 */
 export interface ProvisionUser {
@@ -44,10 +46,7 @@ function redirect(location: string): Response {
 }
 
 export function provisionRedirectUrl(baseUrl: string, outcome: Outcome): string {
-  const url = new URL("/", baseUrl);
-  if ("status" in outcome) url.searchParams.set("sheet", outcome.status);
-  else url.searchParams.set("sheet_error", outcome.error);
-  return url.toString();
+  return new URL(provisionResultPath(outcome), baseUrl).toString();
 }
 
 /** 表單一定要從我們自己的網站送出（擋下別的網站偷偷替公關長按建立） */

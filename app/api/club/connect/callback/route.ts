@@ -4,6 +4,7 @@
 import { connection } from "next/server";
 import { createConnectDeps } from "@/lib/club-connect/deps";
 import { handleCallback } from "@/lib/club-connect/flow";
+import { connectResultPath } from "@/lib/onboarding/result-redirect";
 
 export async function GET(request: Request) {
   // 一定要在每次請求時執行。沒有這行的話，build 時環境變數不齊，
@@ -11,7 +12,7 @@ export async function GET(request: Request) {
   await connection();
   const deps = createConnectDeps();
   if (!deps) {
-    return new Response(null, { status: 303, headers: { Location: "/?connect_error=not_configured" } });
+    return new Response(null, { status: 303, headers: { Location: connectResultPath({ error: "not_configured" }) } });
   }
   return handleCallback(request, deps);
 }

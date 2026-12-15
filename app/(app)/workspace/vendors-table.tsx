@@ -1,14 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, useTransition, type ReactNode } from "react";
 
 import { useAssign } from "@/components/assistant/use-assign";
 import {
   Avatar, BulkActionBar, Button, ButtonLink, Callout, checkCellClass, EmptyState, IconAlert, IconSearch, IconSparkle, IconVendor, Input,
   PageBody, PageHeader, Person, Select, StatusChip, Table, TBody, Td, Th, THead, Tr,
 } from "@/components/ui";
-import { Checkbox, DetailRow, DropdownMenu, FilterChips, SidePanel, useSelection } from "@/components/ui/client";
+import { Checkbox, DetailRow, DropdownMenu, FilterChips, SidePanel, startRouteProgress, useSelection } from "@/components/ui/client";
 import { filterVendorRows, type VendorFilter, type VendorRow } from "@/lib/assignments/vendor-rows";
 import { draftRequest } from "@/lib/tasks/ask";
 
@@ -44,6 +44,8 @@ const dateFormat = new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", m
 
 export default function VendorsTable({ rows, events, eventId, members, me, role, addButton, initialSelectedId, initialFilter }: VendorsTableProps) {
   const router = useRouter();
+  // F3：換活動時目前列表留著、選單停用並顯示載入中，等新的一頁準備好再換
+  const [switching, startSwitching] = useTransition();
   const [filter, setFilter] = useState<VendorFilter>(() => FILTERS.find((f) => f.id === initialFilter)?.id ?? "all");
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(initialSelectedId ?? null);
@@ -101,7 +103,13 @@ export default function VendorsTable({ rows, events, eventId, members, me, role,
               <Select
                 aria-label="選擇活動"
                 value={eventId ?? ""}
-                onChange={(e) => router.push(`/workspace/vendors?activity=${encodeURIComponent(e.target.value)}`)}
+                disabled={switching}
+                aria-busy={switching || undefined}
+                onChange={(e) => {
+                  const href = `/workspace/vendors?activity=${encodeURIComponent(e.target.value)}`;
+                  startRouteProgress();
+                  startSwitching(() => router.push(href));
+                }}
                 className="h-7 w-40 text-table"
               >
                 {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
