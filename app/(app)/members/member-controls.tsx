@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 
-import { Button, Callout, IconPlus, Input } from "@/components/ui";
+import { Badge, Button, Callout, IconPlus, Input } from "@/components/ui";
 import { ConfirmDialog, Switch, useToast } from "@/components/ui/client";
 
 import { inviteFromMembersAction, removeMemberAction, setMembersCanSendAction } from "./actions";
@@ -115,6 +115,26 @@ export function SendSwitch({ on }: { on: boolean }) {
             : "關閉後，組員寫好的信要送給你審核，你核准後才會寄出。"
         }
         confirmLabel={pendingValue ? "確定開放" : "確定關閉"}
+      />
+    </div>
+  );
+}
+
+/** 「組員可以新增廠商」：未來功能（見 docs/ROADMAP.md），目前只顯示停用的開關＋「即將推出」，不能操作。 */
+export function AddVendorSwitchComingSoon() {
+  return (
+    <div aria-disabled="true" className="mt-4 border-t border-border pt-4">
+      <Switch
+        checked={false}
+        disabled
+        onChange={() => {}}
+        label={
+          <span className="inline-flex items-center gap-2">
+            組員可以新增廠商
+            <Badge tone="gray">即將推出</Badge>
+          </span>
+        }
+        description="之後開放組員自己把新廠商加進廠商名單。"
       />
     </div>
   );

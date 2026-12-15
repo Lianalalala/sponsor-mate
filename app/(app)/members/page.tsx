@@ -7,7 +7,7 @@ import { ROLE_LABEL } from "@/lib/members";
 import { listRoster, readMembersCanSend } from "@/lib/members-page/roster";
 
 import { requireRole } from "../require-role";
-import { InviteBox, RemoveButton, SendSwitch } from "./member-controls";
+import { AddVendorSwitchComingSoon, InviteBox, RemoveButton, SendSwitch } from "./member-controls";
 import { PageSkeleton } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "成員與權限", robots: { index: false } };
@@ -73,7 +73,7 @@ async function Members() {
           <CardHeader title="組員權限" />
           <CardBody>
             <SendSwitch on={canSend} />
-            <p className="mt-3 text-caption text-text-muted">新增廠商目前不開放（12/11 決定）。這裡的權限設定套用到所有組員。</p>
+            <AddVendorSwitchComingSoon />
           </CardBody>
         </Card>
       </PageBody>

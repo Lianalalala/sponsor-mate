@@ -74,7 +74,15 @@ export function MembersSection() {
               description={canSend ? SEND_COPY.on : SEND_COPY.off}
               onChange={(next) => { setCanSend(next); notice(); }}
             />
-            <p className="mt-3 text-caption text-text-muted">新增廠商目前不開放（12/11 決定）。這裡的權限設定套用到所有組員。</p>
+            <div aria-disabled="true" className="mt-4 border-t border-border pt-4">
+              <Switch
+                checked={false}
+                disabled
+                onChange={() => {}}
+                label={<span className="inline-flex items-center gap-2">組員可以新增廠商<Badge tone="gray">即將推出</Badge></span>}
+                description="之後開放組員自己把新廠商加進廠商名單。"
+              />
+            </div>
           </CardBody>
         </Card>
       </Screen>
