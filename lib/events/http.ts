@@ -1,6 +1,6 @@
 // 活動的 API（表單用）。Agent 之後呼叫同一份 service，不走這裡。只能在伺服器端 import。
 //   POST /api/events/read-proposal  讀企劃書，回傳 AI 整理的名稱、日期、簡介、合作需求（不寫入）
-//   POST /api/events                建立活動：上傳企劃書到社團雲端、寫一列到②
+//   POST /api/events                建立活動：上傳企劃書到社團雲端、寫一列到②（流程在 create-http.ts）
 //   POST /api/events/status         改活動狀態
 //   POST /api/events/update         編輯活動（可附新版企劃書）
 // 權限：檢查請求來源、登入、公關長；錯誤只回固定訊息。
@@ -9,7 +9,8 @@ import { readClubConnectConfig } from "../club-connect/deps.ts";
 import { getClubModel } from "../ai/model.ts";
 import { getCurrentUser } from "../current-member.ts";
 import type { MemberRole } from "../members.ts";
-import { NEW_EVENT_STATUSES, checkProposalFile, validateEventInput, type EventStatus } from "./input.ts";
+import { handleCreateEvent, proposalFrom } from "./create-http.ts";
+import { NEW_EVENT_STATUSES, validateEventInput, type EventStatus } from "./input.ts";
 import { readProposal } from "./proposal-ai.ts";
 import { createEvent, EventError, updateEvent, updateEventStatus, type Lead } from "./service.ts";
 
@@ -32,13 +33,6 @@ async function actorOf(request: Request, allowMember: boolean): Promise<Actor | 
   if (!user.clubId || !user.role) return fail(403, "你不在這個社團的成員名單裡，請聯絡公關長。");
   if (user.role !== "pr_lead" && !allowMember) return fail(403, "只有公關長可以建立和修改活動。");
   return { id: user.id, email: user.email, clubId: user.clubId, role: user.role };
-}
-
-async function proposalFrom(form: FormData): Promise<{ fileName: string; bytes: Uint8Array } | string> {
-  const file = form.get("proposal");
-  if (!(file instanceof File)) return "請上傳企劃書";
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  return checkProposalFile(file.name, bytes) ?? { fileName: file.name, bytes };
 }
 
 /** 社團 AI key 的資料表還沒建（D-035），先一律用我們的 key */
@@ -91,26 +85,13 @@ export const readProposalHandler = guard(async (request, lead) => {
   }
 });
 
-export const createEventHandler = guard(async (request, lead) => {
-  const form = await request.formData();
-  const proposal = await proposalFrom(form);
-  if (typeof proposal === "string") return fail(400, proposal);
-  const checked = validateEventInput(Object.fromEntries(["name", "date", "deadline", "status", "summary", "needs", "folderPath"].map((k) => [k, form.get(k)])));
-  if (!checked.ok) return fail(400, checked.message);
-  const input = checked.input;
-  // 活動簡介、合作需求由 AI 讀企劃書整理，不讓人填（12/11）；上傳時沒讀成功就在這裡再讀一次，失敗就先留空
-  if (!input.summary && !input.needs) {
-    try {
-      const facts = await readProposal((await modelFor(lead.clubId)).model, proposal.bytes);
-      input.summary = facts.summary.slice(0, 2000);
-      input.needs = facts.needs.slice(0, 2000);
-    } catch {
-      console.error("events: 建立時 AI 讀企劃書失敗，簡介與合作需求先留空");
-    }
-  }
-  const created = await createEvent(lead, input, proposal);
-  return json({ ok: true, event: created });
-});
+// 流程與「使用者送出的簡介、合作需求為準」的規則在 create-http.ts（有測試）
+export const createEventHandler = guard(async (request, lead) =>
+  handleCreateEvent(await request.formData(), lead, {
+    readBrief: async (bytes) => readProposal((await modelFor(lead.clubId)).model, bytes),
+    createEvent,
+  }),
+);
 
 export const updateStatusHandler = guard(async (request, lead) => {
   const body = await request.json().catch(() => null);
