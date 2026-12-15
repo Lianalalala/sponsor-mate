@@ -1,122 +1,122 @@
-// 匯入舊資料「照計畫寫入」（lib/import/commit.ts）。試算表、資料庫、登入全部用假的，不連 Google、不呼叫 AI。
+// 匯入舊資料「寫入」（lib/import/commit.ts，D-041）。試算表、資料庫、登入全部用假的，不連 Google、不呼叫 AI。
 
 import assert from "node:assert/strict";
-import { beforeEach, afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 
 import type { CurrentUser } from "../current-member.ts";
 import type { ImportBatchStep } from "../db/index.ts";
-import type { BatchReservation, BatchStore } from "../import/batch-store.ts";
-import { handleImportCommit, type CommitDeps, type ImportWriteClient } from "../import/commit.ts";
+import type { BatchReservation, BatchStore, ReserveInput } from "../import/batch-store.ts";
+import { prepareSource } from "../import/classify.ts";
+import { rawKeys, type ColumnTarget, type SourceMap } from "../import/column-map.ts";
+import { columnLetter, handleImportCommit, type CommitDeps, type ImportWriteClient } from "../import/commit.ts";
+import { washVendorRow } from "../import/vendor-row.ts";
 import { SHEET_NAMES } from "../sheets/schema.ts";
 import { SheetsError, type SheetCell } from "../sheets/transport.ts";
-import { washTable, type ColumnMapping, type WashedRow } from "../washing/pipeline.ts";
 import { STAGING_COLUMNS } from "../washing/staging.ts";
-import {
-  EMPTY_CHOICES,
-  EVENT_COLUMNS,
-  reviewImport,
-  RECORD_COLUMNS,
-  VENDOR_COLUMNS,
-  type ImportChoices,
-} from "../washing/write-plan.ts";
+import { EVENT_COLUMNS, RECORD_COLUMNS, VENDOR_COLUMNS } from "../washing/write-plan.ts";
 
 const BASE = "http://localhost:3000";
 const CLUB = "11111111-1111-4111-8111-111111111111";
 const SHEET = "fakeSheet_DO_NOT_LEAK";
-const BATCH = "IMP-20261204-153000";
+const BATCH = "IMP-20261213-153000";
 const LEAD: CurrentUser = { id: "user-lead", email: "lead@example.com", name: "Lead", clubId: CLUB, role: "pr_lead" };
 
-const mapping: ColumnMapping = { vendorName: [0], contact: [1], contactDate: [2], status: [3], eventLabel: [4], owner: [5] };
-const rows: WashedRow[] = washTable({
-  headers: ["廠商", "聯絡", "日期", "狀態", "活動", "負責人"],
-  rows: [
-    ["全家", "family@example.com", "2025/3/1", "已合作", "2025 迎新", "小明"],
-    ["萊爾富", "hilife@example.com", "2025/3/2", "已合作", "2025 迎新", "小華"],
-  ],
-}, mapping).rows;
+const HEADERS = ["廠商", "聯絡", "活動", "狀態", "日期"];
+const TARGETS: ColumnTarget[] = ["廠商名稱", "混合聯絡", "舊活動", "舊狀態", "舊日期"];
+const keys = rawKeys(HEADERS);
+const MAP: SourceMap = { source: "old.xlsx", keys, targets: TARGETS };
+const RAW_ROWS = [
+  ["全家", "family@example.com", "2025 迎新", "已合作", "2025/3/1"],
+  ["萊爾富", "hilife@example.com；LINE：@hilife", "2025 迎新", "不要再聯絡", "2025/3/2"],
+  ["青丘烘焙", "hello@example.com", "迎新晚會", "願意談", "2025/9/8"],
+  ["青丘烘焙", "hello@example.com", "運動會", "已談過", "2025/10/1"],
+  ["", "nobody@example.com", "", "", ""],
+  ["全家", "family@example.com", "2025 迎新", "已合作", "2025/3/1"], // 完全相同，自動去除
+];
 
-/** 兩列都確認、舊活動「2025 迎新」建立為歷史活動 */
-const choices: ImportChoices = {
-  ...EMPTY_CHOICES,
-  actions: Object.fromEntries(rows.map((row) => [row.rowNumber, "confirm"])),
-  eventByLabel: { "2025 迎新": { kind: "history", name: "2025 迎新" } },
+function washed() {
+  const prepared = prepareSource(MAP.source, keys, RAW_ROWS);
+  const targets = Object.fromEntries(keys.map((k, i) => [k, TARGETS[i]]));
+  const rows = prepared.rows.map((row) => {
+    const c = washVendorRow(row, targets, null);
+    return { ...row, ai: { contactMethod: c.contactMethod, contactInfo: c.contactInfo, contactPerson: c.contactPerson, otherChannels: c.otherChannels } };
+  });
+  return { rows, exactDuplicates: prepared.exactDuplicates };
+}
+
+const uploadBody = (patch: Record<string, unknown> = {}) => {
+  const { rows, exactDuplicates } = washed();
+  return { mode: "upload", batchId: BATCH, sources: [MAP], rows, failed: [], exactDuplicates, ...patch };
 };
 
 // ---------- 假的試算表 ----------
 
-type Tables = Record<"vendors" | "events" | "records" | "staging", SheetCell[][]>;
+type Key = "vendors" | "events" | "records" | "staging";
+type Tables = Record<Key, SheetCell[][]>;
 const emptyTables = (): Tables => ({
   vendors: [[...VENDOR_COLUMNS], ["說明"]],
   events: [[...EVENT_COLUMNS], ["說明"]],
   records: [[...RECORD_COLUMNS], ["說明"]],
   staging: [[...STAGING_COLUMNS], ["說明"]],
 });
-const keyOf = (range: string) =>
-  (Object.entries(SHEET_NAMES).find(([, name]) => range.includes(name))?.[0] ?? "") as keyof Tables;
+const keyOf = (range: string) => (Object.entries(SHEET_NAMES).find(([, name]) => range.includes(name))?.[0] ?? "") as Key;
+const letterIndex = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 
-function fakeSheet(tables: Tables, failAt?: { sheet: keyof Tables | "update"; outcome: SheetsError["writeOutcome"] }) {
+function fakeSheet(tables: Tables, failAt?: { step: "append_vendors" | "append_staging" | "update"; outcome: SheetsError["writeOutcome"] }) {
   const writes: string[] = [];
-  const reads: string[] = [];
   const client: ImportWriteClient = {
-    readValues: async (range) => { reads.push(keyOf(range)); return tables[keyOf(range)].map((row) => [...row]); },
+    readValues: async (range) => tables[keyOf(range)].map((row) => [...row]),
     appendRows: async (range, newRows) => {
       const key = keyOf(range);
-      if (failAt?.sheet === key) throw new SheetsError("request_failed", failAt.outcome);
-      writes.push(key);
+      if (failAt?.step === `append_${key}`) throw new SheetsError("request_failed", failAt.outcome);
+      writes.push(`append ${key}`);
       tables[key].push(...newRows.map((row) => [...row]));
     },
     updateRanges: async (data) => {
-      if (failAt?.sheet === "update") throw new SheetsError("request_failed", failAt.outcome);
-      writes.push("update");
+      if (failAt?.step === "update") throw new SheetsError("request_failed", failAt.outcome);
+      writes.push(`update ${keyOf(data[0].range)}`);
       for (const { range, values } of data) {
-        const match = /!([A-Z])(\d+)$/.exec(range)!;
-        tables.vendors[Number(match[2]) - 1][match[1].charCodeAt(0) - 65] = values[0][0];
+        const match = /!([A-Z]+)(\d+)$/.exec(range)!;
+        const row = tables[keyOf(range)][Number(match[2]) - 1];
+        row[letterIndex(match[1])] = values[0][0];
       }
     },
   };
-  return { client, writes, reads };
+  return { client, writes };
 }
 
-// ---------- 假的批次紀錄 ----------
-
-function fakeStore(reserveResult?: BatchReservation, options: {
-  failAdvance?: ImportBatchStep; afterReserve?: () => void | Promise<void>; failReview?: boolean;
-} = {}) {
+function fakeStore(reserveResult?: BatchReservation, options: { mappings?: Record<string, unknown>; failAdvance?: ImportBatchStep } = {}) {
   const log: string[] = [];
+  const reserved: ReserveInput[] = [];
   const store: BatchStore = {
+    mappingsOf: async () => options.mappings ?? {},
     reserve: async (input) => {
-      log.push(`reserve ${input.batchId} ${input.rowCount}`);
-      await options.afterReserve?.();
+      reserved.push(input);
+      log.push(`reserve ${input.kind} ${input.rowCount}`);
       return reserveResult ?? { status: "reserved", id: "batch-1" };
     },
     advance: async (_id, step) => {
       if (options.failAdvance === step) throw new Error("db down");
       log.push(`advance ${step}`);
     },
-    complete: async () => {
-      log.push("complete");
-    },
-    markNeedsReview: async (_id, reason) => {
-      if (options.failReview) throw new Error("private storage error");
-      log.push(`review ${reason}`);
-    },
+    complete: async () => { log.push("complete"); },
+    markNeedsReview: async (_id, reason) => { log.push(`review ${reason}`); },
   };
-  return { store, log };
+  return { store, log, reserved };
 }
 
-function deps(overrides: Partial<CommitDeps> & { client?: ImportWriteClient; store?: BatchStore } = {}): CommitDeps {
+function deps(client: ImportWriteClient, store: BatchStore, overrides: Partial<CommitDeps> = {}): CommitDeps {
   return {
     baseUrl: BASE,
     getUser: async () => LEAD,
-    openSheet: async () => ({ status: "ok", client: overrides.client ?? fakeSheet(emptyTables()).client, spreadsheetId: SHEET }),
-    createStore: () => overrides.store ?? fakeStore().store,
-    now: () => new Date("2026-12-04T07:30:00.000Z"),
+    openSheet: async () => ({ status: "ok", client, spreadsheetId: SHEET }),
+    createStore: () => store,
+    now: () => new Date("2026-12-13T07:30:00.000Z"),
     ...overrides,
   };
 }
 
-const body = (patch: Record<string, unknown> = {}) => ({ batchId: BATCH, sourceName: "old.xlsx", rows, choices, ...patch });
-const post = (payload: unknown = body(), headers: Record<string, string> = { origin: BASE }) =>
+const post = (payload: unknown, headers: Record<string, string> = { origin: BASE }) =>
   new Request(`${BASE}/api/import/commit`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
@@ -129,6 +129,8 @@ async function result(response: Response) {
   assert.ok(!JSON.stringify(data).includes(SHEET));
   return { status: response.status, ...data };
 }
+
+const col = (column: (typeof STAGING_COLUMNS)[number]) => STAGING_COLUMNS.indexOf(column);
 
 let logs: unknown[][] = [];
 const originalError = console.error;
@@ -143,314 +145,202 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-describe("匯入舊資料：照計畫寫入", () => {
-  it("正常：依 ②→①→③→⑤ 寫入，每一步都記下來，資料來源帶批次編號", async () => {
+describe("匯入寫入：上傳（第 3 步）", () => {
+  it("可確定的列寫進廠商名單、每一列在封存區留底；只寫廠商與封存區，不寫活動與往來紀錄", async () => {
     const tables = emptyTables();
     const sheet = fakeSheet(tables);
-    const { store, log } = fakeStore();
-    const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
+    const { store, log, reserved } = fakeStore();
+    const res = await result(await handleImportCommit(post(uploadBody()), deps(sheet.client, store)));
     assert.equal(res.status, 200);
-    assert.deepEqual(res.counts, { events: 1, vendorsCreated: 2, vendorsUpdated: 0, records: 2, staging: 2 });
-    assert.deepEqual(sheet.writes, ["events", "vendors", "records", "staging"]);
-    assert.deepEqual(sheet.reads, ["vendors", "events", "records", "vendors", "events", "records"]);
-    assert.deepEqual(log, [
-      `reserve ${BATCH} 2`,
-      "advance events", "advance vendors_create", "advance vendors_update", "advance records", "advance staging",
-      "complete",
-    ]);
-    const source = VENDOR_COLUMNS.indexOf("資料來源");
-    assert.equal(tables.vendors[2][source], `Excel 匯入｜${BATCH}`);
-    assert.equal(tables.events[2][EVENT_COLUMNS.indexOf("資料來源")], `Excel 匯入｜${BATCH}`);
-    // ⑤的建立人／建立時間用伺服器的登入者和時間，不用瀏覽器送來的
-    assert.equal(tables.staging[2][STAGING_COLUMNS.indexOf("建立人")], LEAD.email);
-    assert.equal(tables.staging[2][STAGING_COLUMNS.indexOf("匯入批次")], BATCH);
+    assert.deepEqual(sheet.writes, ["append vendors", "append staging"]);
+    assert.deepEqual(log, ["reserve upload 5", "advance vendors_create", "advance vendors_update", "advance staging", "complete"]);
+    assert.deepEqual(reserved[0].columnMapping, [MAP]);
+    assert.equal(tables.events.length, 2);
+    assert.equal(tables.records.length, 2);
+    assert.deepEqual(tables.vendors.slice(2).map((row) => row[1]), ["全家", "萊爾富"]);
+    assert.equal(tables.staging.length - 2, 5);
+    assert.deepEqual(res.summary, {
+      totalRows: 6, vendorsCreated: 2, vendorsUpdated: 0, writtenRows: 2, noContact: 0, stopContact: 1,
+      duplicateGroups: 1, duplicateRows: 2, failedRows: 0, noNameRows: 1, exactDuplicates: 1,
+    });
+    const stop = tables.vendors.find((row) => row[1] === "萊爾富")!;
+    assert.equal(stop[VENDOR_COLUMNS.indexOf("廠商主動要求停止聯絡")], "是");
+    assert.match(String(stop[VENDOR_COLUMNS.indexOf("備註")]), /【舊資料】2025 迎新｜不要再聯絡｜2025-03-02/u);
+    // 建立人、批次用伺服器的登入者與請求的批次編號
+    assert.equal(tables.staging[2][col("建立人")], LEAD.email);
+    assert.equal(tables.staging[2][col("暫存ID")], `${BATCH}-R2`);
   });
 
-  it("確認之後有人在①加了同名廠商：整批不寫、不登記批次，告訴公關長是哪幾列", async () => {
+  it("不相信瀏覽器算好的欄位：停止聯絡、Email 由伺服器用原文重算", async () => {
     const tables = emptyTables();
-    const vendor = VENDOR_COLUMNS.map((column) =>
-      column === "廠商ID" ? "V-0001" : column === "廠商名稱" ? "全家" : column === "Email" ? "family@example.com" : "");
-    tables.vendors.push(vendor);
+    const sheet = fakeSheet(tables);
+    const body = uploadBody();
+    // 瀏覽器亂送：把 AI 欄位改成原文找不到的內容
+    body.rows[1].ai = { contactMethod: "LINE", contactInfo: "@fake", contactPerson: "假的人", otherChannels: "捏造" };
+    const res = await result(await handleImportCommit(post(body), deps(sheet.client, fakeStore().store)));
+    assert.equal(res.status, 200);
+    const row = tables.vendors.find((r) => r[1] === "萊爾富")!;
+    assert.equal(row[VENDOR_COLUMNS.indexOf("聯絡窗口")], "");
+    assert.equal(row[VENDOR_COLUMNS.indexOf("Email")], "hilife@example.com");
+    assert.equal(row[VENDOR_COLUMNS.indexOf("主要聯絡方式")], "Email");
+    assert.equal(row[VENDOR_COLUMNS.indexOf("廠商主動要求停止聯絡")], "是");
+  });
+
+  it("整理失敗的列只留原文在封存區（待處理、整理失敗）", async () => {
+    const tables = emptyTables();
+    const sheet = fakeSheet(tables);
+    const failed = [{ id: "R9", rowNumber: 9, source: MAP.source, raw: { 廠商: "某店", 聯絡: "LINE @x" } }];
+    const res = await result(await handleImportCommit(post(uploadBody({ failed })), deps(sheet.client, fakeStore().store)));
+    assert.equal(res.status, 200);
+    const row = tables.staging.find((r) => r[col("暫存ID")] === `${BATCH}-R9`)!;
+    assert.equal(row[col("確認狀態")], "待處理");
+    assert.equal(row[col("待確認原因")], "整理失敗");
+    assert.equal(res.summary.failedRows, 1);
+  });
+
+  it("同一批再送：已經寫過就不會重複寫入", async () => {
+    const sheet = fakeSheet(emptyTables());
+    const res = await result(await handleImportCommit(post(uploadBody()), deps(sheet.client, fakeStore({ status: "already_done" }).store)));
+    assert.equal(res.code, "already_done");
+    assert.deepEqual(sheet.writes, []);
+  });
+
+  it("寫到一半失敗：標成等核對，不自動重寫", async () => {
+    const sheet = fakeSheet(emptyTables(), { step: "append_staging", outcome: "unknown" });
+    const { store, log } = fakeStore();
+    const res = await result(await handleImportCommit(post(uploadBody()), deps(sheet.client, store)));
+    assert.equal(res.status, 502);
+    assert.equal(res.code, "needs_review");
+    assert.ok(log.includes("review write_failed_staging_unknown"));
+  });
+
+  it("格式不對、超過 500 列、來源不同源：不寫入", async () => {
+    const sheet = fakeSheet(emptyTables());
+    const { store, log } = fakeStore();
+    const bad = await result(await handleImportCommit(post(uploadBody({ sources: [{ ...MAP, targets: TARGETS.map(() => "封存") }] })), deps(sheet.client, store)));
+    assert.equal(bad.code, "bad_request");
+    const many = uploadBody();
+    many.rows = Array.from({ length: 501 }, (_, i) => ({ ...many.rows[0], id: `R${i + 2}`, rowNumber: i + 2 }));
+    assert.equal((await result(await handleImportCommit(post(many), deps(sheet.client, store)))).code, "bad_request");
+    assert.equal((await result(await handleImportCommit(post(uploadBody(), { origin: "https://evil.example" }), deps(sheet.client, store)))).status, 403);
+    assert.deepEqual(log, []);
+    assert.deepEqual(sheet.writes, []);
+  });
+
+  it("保留後重讀時廠商名單變了：零寫入、標等核對", async () => {
+    const tables = emptyTables();
     const sheet = fakeSheet(tables);
     const { store, log } = fakeStore();
-    const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
-    assert.equal(res.status, 409);
-    assert.equal(res.code, "changed");
-    assert.deepEqual(res.rows, [rows[0].rowNumber]);
-    assert.deepEqual(sheet.writes, []);
-    assert.deepEqual(log, []);
-  });
-
-  it("對到①既有廠商：只改那一列的指定儲存格（RAW），停止聯絡不會被改回否", async () => {
-    const tables = emptyTables();
-    const existing = VENDOR_COLUMNS.map((column) => ({
-      廠商ID: "V-0007", 廠商名稱: "全家", Email: "old@example.com", 廠商主動要求停止聯絡: "是",
-    } as Record<string, string>)[column] ?? "");
-    tables.vendors.push(existing);
-    // 找出「全家」這個廠商單位，選擇對到既有的 V-0007
-    const context = {
-      vendors: [{ id: "V-0007", name: "全家", email: "old@example.com", contactMethod: null, contactInfo: "",
-        contactPerson: null, otherChannels: null, stopContact: true }],
-      events: [], records: [],
-      batch: { batchId: BATCH, sourceName: "old.xlsx", createdAt: "", createdBy: "" },
-    };
-    const unit = [...reviewImport(rows, choices, context).units.values()].find((item) => item.candidates.length > 0)!;
-    const withMatch: ImportChoices = { ...choices, vendorMatch: { [unit.key]: "V-0007" } };
-    // 對到既有廠商後才會出現欄位不一致；Email 選新的那個
-    const conflicts = reviewImport(rows, withMatch, context).units.get(unit.key)!.conflicts;
-    assert.deepEqual(conflicts.map((c) => c.field), ["Email"]);
-    const matched: ImportChoices = { ...withMatch, fieldChoices: { [unit.key]: { Email: "family@example.com" } } };
-    const sheet = fakeSheet(tables);
-    const res = await result(await handleImportCommit(post(body({ choices: matched })), deps({ client: sheet.client })));
-    assert.equal(res.status, 200, JSON.stringify(res));
-    assert.equal(res.counts.vendorsCreated, 1);
-    assert.equal(res.counts.vendorsUpdated, 1);
-    assert.ok(sheet.writes.includes("update"));
-    assert.equal(tables.vendors[2][VENDOR_COLUMNS.indexOf("廠商ID")], "V-0007");
-    assert.equal(tables.vendors[2][VENDOR_COLUMNS.indexOf("Email")], "family@example.com");
-    assert.equal(tables.vendors[2][VENDOR_COLUMNS.indexOf("廠商主動要求停止聯絡")], "是");
-  });
-
-  it("寫到一半失敗：標成等核對、停在那一步，不繼續寫、不重寫", async () => {
-    for (const outcome of ["unknown", "rejected"] as const) {
-      const sheet = fakeSheet(emptyTables(), { sheet: "records", outcome });
-      const { store, log } = fakeStore();
-      const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
-      assert.equal(res.status, 502);
-      assert.equal(res.code, "needs_review");
-      assert.deepEqual(sheet.writes, ["events", "vendors"]);
-      assert.deepEqual(log.slice(-2), [
-        "advance vendors_update",
-        `review write_failed_records${outcome === "unknown" ? "_unknown" : ""}`,
-      ]);
-    }
-  });
-
-  it("寫好了卻記不下進度：也標成等核對，不往下寫", async () => {
-    const sheet = fakeSheet(emptyTables());
-    const { store, log } = fakeStore(undefined, { failAdvance: "vendors_create" });
-    const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
-    assert.equal(res.code, "needs_review");
-    assert.deepEqual(sheet.writes, ["events", "vendors"]);
-    assert.equal(log.at(-1), "review progress_unrecorded_vendors_create");
-  });
-
-  it("同一批已寫過、別批寫入中、上一批等核對、試算表被換掉：都不寫", async () => {
-    const cases: [BatchReservation, string][] = [
-      [{ status: "already_done" }, "already_done"],
-      [{ status: "busy", batchId: "IMP-20261204-120000", batchStatus: "in_progress" }, "busy"],
-      [{ status: "busy", batchId: "IMP-20261204-120000", batchStatus: "needs_review" }, "needs_review"],
-      [{ status: "sheet_changed" }, "changed"],
-    ];
-    for (const [reservation, code] of cases) {
-      const sheet = fakeSheet(emptyTables());
-      const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store: fakeStore(reservation).store })));
-      assert.equal(res.status, 409);
-      assert.equal(res.code, code);
-      assert.deepEqual(sheet.writes, []);
-    }
-  });
-
-  it("權限與來源：別的網站、沒登入、組員都擋下，連試算表都不讀", async () => {
-    let opened = false;
-    const watch = (extra: Partial<CommitDeps>) => deps({
-      ...extra,
-      openSheet: async () => {
-        opened = true;
-        return { status: "ok", client: fakeSheet(emptyTables()).client, spreadsheetId: SHEET };
-      },
-    });
-    assert.equal((await result(await handleImportCommit(post(body(), { origin: "https://evil.example" }), watch({})))).code, "bad_request");
-    assert.equal((await result(await handleImportCommit(post(), watch({ getUser: async () => null })))).code, "not_signed_in");
-    assert.equal((await result(await handleImportCommit(post(), watch({ getUser: async () => ({ ...LEAD, role: "member" }) })))).code, "forbidden");
-    assert.equal(opened, false);
-  });
-
-  it("格式不對或超過 500 列：不讀試算表、不登記", async () => {
-    const many = Array.from({ length: 501 }, (_, i) => ({ ...rows[0], rowNumber: i + 2 }));
-    const bads: unknown[] = [
-      "not json",
-      body({ batchId: "IMP-1" }),
-      body({ sourceName: "" }),
-      body({ rows: [] }),
-      body({ rows: many }),
-      body({ rows: [rows[0], rows[0]] }),
-      body({ choices: { actions: {} } }),
-    ];
-    for (const bad of bads) {
-      const { store, log } = fakeStore();
-      const res = await result(await handleImportCommit(post(bad), deps({ store })));
-      assert.equal(res.status, 400, JSON.stringify(bad).slice(0, 60));
-      assert.deepEqual(log, []);
-    }
-  });
-
-  it("還沒有社團資料庫：請先建立", async () => {
-    const res = await result(await handleImportCommit(post(), deps({ openSheet: async () => ({ status: "no_spreadsheet" }) })));
-    assert.equal(res.code, "no_spreadsheet");
-  });
-
-  it("試算表讀不到：不登記批次；紀錄只有代碼", async () => {
+    let reads = 0;
     const client: ImportWriteClient = {
-      readValues: async () => {
-        throw new SheetsError("request_failed", "not_attempted", 503, "backendError");
-      },
-      appendRows: async () => assert.fail("不應寫入"),
-      updateRanges: async () => assert.fail("不應寫入"),
-    };
-    const { store, log } = fakeStore();
-    const res = await result(await handleImportCommit(post(), deps({ client, store })));
-    assert.equal(res.code, "sheet_unreadable");
-    assert.deepEqual(log, []);
-    assert.ok(!JSON.stringify(logs).includes("全家"));
-    assert.deepEqual(logs.at(-1), ["import commit: 讀取社團試算表失敗",
-      { code: "request_failed", status: 503, reason: "backendError" }]);
-  });
-
-  it("兩請求交錯：A 先讀、B 保留並完成、A 才保留；A 不使用 B 已占用的 ID", { timeout: 3000 }, async () => {
-    const tables = emptyTables();
-    const a = fakeSheet(tables);
-    const b = fakeSheet(tables);
-    const order: string[] = [];
-    let signalA!: () => void;
-    let releaseA!: () => void;
-    const aRead = new Promise<void>((resolve) => { signalA = resolve; });
-    const bDone = new Promise<void>((resolve) => { releaseA = resolve; });
-    const aStore = fakeStore(undefined, { afterReserve: async () => {
-      order.push("A initial read done"); signalA(); await bDone;
-      order.push("A reserved after B commit");
-    } });
-    const pendingA = handleImportCommit(post(), deps({ client: a.client, store: aStore.store }));
-    await aRead;
-    // B 是另一個完整請求，經由正式 handler 寫入，不是直接修改 mock 回傳計畫。
-    const bRows = washTable({ headers: ["廠商", "聯絡", "日期", "狀態", "活動", "負責人"],
-      rows: [["另一家廠商", "other@example.invalid", "2025/3/1", "已合作", "2025 迎新", "小明"]] }, mapping).rows;
-    const bChoices = { ...choices, actions: { [bRows[0].rowNumber]: "confirm" } };
-    const completedB = await result(await handleImportCommit(post(body({
-      batchId: "IMP-20261204-153001", rows: bRows, choices: bChoices,
-    })), deps({ client: b.client })));
-    assert.equal(completedB.status, 200);
-    order.push("B committed"); releaseA();
-    const stoppedA = await result(await pendingA);
-    assert.equal(stoppedA.code, "needs_review");
-    assert.deepEqual(order, ["A initial read done", "B committed", "A reserved after B commit"]);
-    assert.deepEqual(a.writes, []);
-    assert.deepEqual(b.writes, ["events", "vendors", "records", "staging"]);
-    assert.equal(aStore.log.at(-1), "review prewrite_plan_changed");
-  });
-
-  for (const key of ["vendors", "events", "records"] as const) {
-    it(`保留期間 ${key} 的 ID 被占用／資料改變：整批零寫入且保留待核對`, async () => {
-      const tables = emptyTables();
-      const sheet = fakeSheet(tables);
-      const { store, log } = fakeStore(undefined, { afterReserve: () => {
-        if (key === "vendors") tables.vendors.push(VENDOR_COLUMNS.map((c) =>
-          c === "廠商ID" ? "V-0001" : c === "廠商名稱" ? "全家" : ""));
-        if (key === "events") tables.events.push(EVENT_COLUMNS.map((c) =>
-          c === "活動ID" ? "E-0001" : c === "活動名稱" ? "另一個活動" : ""));
-        if (key === "records") tables.records.push(RECORD_COLUMNS.map((c) =>
-          c === "往來ID" ? "R-0001" : c === "廠商ID" ? "V-0001" : c === "活動ID" ? "E-0001" : ""));
-      } });
-      const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
-      assert.equal(res.code, "needs_review");
-      assert.deepEqual(sheet.writes, []);
-      assert.equal(log.at(-1), "review prewrite_plan_changed");
-      assert.ok(!log.includes("complete"));
-    });
-  }
-
-  it("更新目標保留後由第 3 列移到第 4 列：不覆寫原第 3 列", async () => {
-    const tables = emptyTables();
-    tables.vendors.push(VENDOR_COLUMNS.map((c) => ({ 廠商ID: "V-0007", 廠商名稱: "全家", Email: "old@example.invalid" } as Record<string, string>)[c] ?? ""));
-    const context = { vendors: [{ id: "V-0007", name: "全家", email: "old@example.invalid", contactMethod: null,
-      contactInfo: "", contactPerson: null, otherChannels: null, stopContact: false }], events: [], records: [],
-      batch: { batchId: BATCH, sourceName: "old.xlsx", createdAt: "", createdBy: "" } };
-    const unit = [...reviewImport(rows, choices, context).units.values()].find((item) => item.candidates.length > 0)!;
-    const matched: ImportChoices = { ...choices, vendorMatch: { [unit.key]: "V-0007" },
-      fieldChoices: { [unit.key]: { Email: "family@example.com" } } };
-    const sheet = fakeSheet(tables);
-    const { store, log } = fakeStore(undefined, { afterReserve: () => { tables.vendors.splice(2, 0, []); } });
-    const res = await result(await handleImportCommit(post(body({ choices: matched })), deps({ client: sheet.client, store })));
-    assert.equal(res.code, "needs_review");
-    assert.deepEqual(sheet.writes, []);
-    assert.deepEqual(tables.vendors[2], []);
-    assert.equal(tables.vendors[3][VENDOR_COLUMNS.indexOf("Email")], "old@example.invalid");
-    assert.equal(log.at(-1), "review prewrite_plan_changed");
-  });
-
-  for (const failure of ["read", "schema", "missing_id", "binding", "unbound", "role", "club", "session", "identity"] as const) {
-    it(`保留後 ${failure} 失敗：零 append／update，不洩漏資料、不釋放保留`, async () => {
-      const tables = emptyTables();
-      const sheet = fakeSheet(tables);
-      let reserved = false;
-      const { store, log } = fakeStore(undefined, { afterReserve: () => {
-        reserved = true;
-        if (failure === "schema") tables.records[0].push("不可信欄位");
-        if (failure === "missing_id") tables.vendors.push(["", "private vendor"]);
-      } });
-      const client: ImportWriteClient = { ...sheet.client, readValues: async (range) => {
-        if (reserved && failure === "read") throw new Error("private google response");
+      ...sheet.client,
+      readValues: async (range) => {
+        if (keyOf(range) === "vendors" && ++reads === 2) {
+          tables.vendors.push(VENDOR_COLUMNS.map((c) => (c === "廠商ID" ? "V-0001" : c === "廠商名稱" ? "全家" : "")));
+        }
         return sheet.client.readValues(range);
-      } };
-      const res = await result(await handleImportCommit(post(), deps({ store,
-        getUser: async () => !reserved ? LEAD : failure === "session" ? null : {
-          ...LEAD, role: failure === "role" ? "member" : "pr_lead",
-          clubId: failure === "club" ? "another-club" : CLUB, id: failure === "identity" ? "another-user" : LEAD.id,
-        },
-        openSheet: async (user) => {
-          assert.equal(user.clubId, CLUB);
-          if (reserved && failure === "unbound") return { status: "no_spreadsheet" };
-          return { status: "ok", client, spreadsheetId: reserved && failure === "binding" ? "another-sheet" : SHEET };
-        },
-      })));
-      assert.equal(res.code, "needs_review");
-      assert.deepEqual(sheet.writes, []);
-      assert.ok(log.at(-1)?.startsWith("review prewrite_"));
-      assert.ok(!JSON.stringify([res, logs]).includes("private"));
-    });
-  }
-
-  it("保留後重驗的 client 才能寫入；前端 clubId／spreadsheetId 不被採用", async () => {
-    const tables = emptyTables();
-    const first = fakeSheet(tables);
-    const second = fakeSheet(tables);
-    let opened = 0;
-    const d = deps({ openSheet: async (user) => {
-      assert.equal(user.clubId, CLUB);
-      return { status: "ok", spreadsheetId: SHEET, client: ++opened === 1 ? first.client : second.client };
-    } });
-    const res = await result(await handleImportCommit(post(body({ clubId: "attacker-club", spreadsheetId: "attacker-sheet" })), d));
-    assert.equal(res.status, 200);
-    assert.deepEqual(first.writes, []);
-    assert.deepEqual(second.writes, ["events", "vendors", "records", "staging"]);
+      },
+    };
+    const res = await result(await handleImportCommit(post(uploadBody()), deps(client, store)));
+    assert.equal(res.code, "needs_review");
+    assert.ok(log.includes("review prewrite_plan_changed"));
+    assert.deepEqual(sheet.writes, []);
   });
+});
 
-  it("重驗失敗且 needs_review 保存失敗：仍零寫入、不假裝完成或解除批次", async () => {
+describe("匯入寫入：從舊資料封存區補寫", () => {
+  async function afterUpload() {
     const tables = emptyTables();
     const sheet = fakeSheet(tables);
-    const { store, log } = fakeStore(undefined, { afterReserve: () => { tables.vendors.push(["V-0001", "changed"]); }, failReview: true });
-    const res = await result(await handleImportCommit(post(), deps({ client: sheet.client, store })));
-    assert.equal(res.code, "needs_review");
-    assert.deepEqual(sheet.writes, []);
-    assert.equal(log.length, 1);
+    await handleImportCommit(post(uploadBody()), deps(sheet.client, fakeStore().store));
+    return { tables, mappings: { [BATCH]: [MAP] } };
+  }
+
+  it("疑似重複頁選合併：新增一家、封存區那兩列改成已寫入，不新增封存區列", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const signature = [`${BATCH}-R4`, `${BATCH}-R5`].sort().join(",") + ",|";
+    const { store, log } = fakeStore(undefined, { mappings });
+    const before = tables.staging.length;
+    const res = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"], decisions: { [signature]: { kind: "merge" } },
+    }), deps(sheet.client, store)));
+    assert.equal(res.status, 200, JSON.stringify(res));
+    assert.equal(tables.staging.length, before);
+    assert.deepEqual(sheet.writes, ["append vendors", "update staging"]);
+    assert.ok(log[0].startsWith("reserve staging 2"));
+    const merged = tables.vendors.find((row) => row[1] === "青丘烘焙")!;
+    assert.match(String(merged[VENDOR_COLUMNS.indexOf("備註")]), /迎新晚會｜願意談｜2025-09-08\n【舊資料】運動會｜已談過｜2025-10-01/u);
+    const rows = tables.staging.filter((row) => String(row[col("暫存ID")]).endsWith("-R4") || String(row[col("暫存ID")]).endsWith("-R5"));
+    assert.deepEqual(rows.map((row) => row[col("確認狀態")]), ["已寫入", "已寫入"]);
+    assert.equal(rows[0][col("合併決定")], "同一廠商，往來紀錄都保留");
+    assert.equal(res.summary.duplicateRows, 0);
+    assert.equal(res.summary.writtenRows, 2);
   });
 
-  it("寫入結果 unknown 後，第二請求被持久化待核對擋住，不再次 append", async () => {
+  it("決定的組在伺服器重算後不存在（資料變了）：不寫入", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const res = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"], decisions: { "不存在的組": { kind: "merge" } },
+    }), deps(sheet.client, fakeStore(undefined, { mappings }).store)));
+    assert.equal(res.code, "changed");
+    assert.deepEqual(sheet.writes, []);
+  });
+
+  it("同名選不同廠商沒改名：回傳要改名的列，不寫入", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const signature = [`${BATCH}-R4`, `${BATCH}-R5`].sort().join(",") + ",|";
+    const res = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"], decisions: { [signature]: { kind: "separate" } },
+    }), deps(sheet.client, fakeStore(undefined, { mappings }).store)));
+    assert.equal(res.code, "blocked");
+    assert.equal(res.blockers[0].rowIds.length, 2);
+    assert.deepEqual(sheet.writes, []);
+  });
+
+  it("舊版匯入留下的列：用封存區的欄位重新分類，寫進廠商名單（不呼叫 AI）", async () => {
+    const tables = emptyTables();
+    const legacy = (id: string, name: string, email: string) => STAGING_COLUMNS.map((column) => ({
+      暫存ID: id, 匯入批次: "IMP-20261213-090000", 來源檔名: "old.xlsx", 原始列號: 3, 廠商名稱: name,
+      主要聯絡方式: "Email", Email: email, 原始資料: "{}", 待確認原因: "舊狀態不能直接採用", 確認狀態: "待處理",
+      聯絡狀態候選: "已回覆・待處理", 舊活動標籤: "系迎新", 廠商停止聯絡: "否",
+    } as Record<string, string | number>)[column] ?? "");
+    tables.staging.push(legacy("IMP-20261213-090000-3", "紙舟印刷", "printing@example.com"));
+    tables.staging.push(legacy("IMP-20261213-090000-4", "", "x@example.com"));
+    const sheet = fakeSheet(tables);
+    const res = await result(await handleImportCommit(post({ mode: "staging", batchId: "IMP-20261213-170000", include: ["legacy"] }),
+      deps(sheet.client, fakeStore().store)));
+    assert.equal(res.status, 200);
+    assert.equal(tables.vendors[2][1], "紙舟印刷");
+    assert.equal(tables.staging[2][col("確認狀態")], "已寫入");
+    assert.equal(tables.staging[3][col("確認狀態")], "不匯入");
+    assert.equal(res.summary.noNameRows, 1);
+  });
+
+  it("只處理指定批次：別批的疑似重複不動", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const { store, log } = fakeStore(undefined, { mappings });
+    const res = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"], batchIds: ["IMP-20261213-100000"],
+    }), deps(sheet.client, store)));
+    assert.equal(res.code, "nothing");
+    assert.deepEqual(log, []);
+  });
+
+  it("沒有待處理的列：不登記批次", async () => {
     const sheet = fakeSheet(emptyTables());
-    let state: "open" | "in_progress" | "needs_review" = "open";
-    let attempts = 0;
-    const store: BatchStore = { reserve: async () => {
-      if (state !== "open") return { status: "busy", batchId: BATCH, batchStatus: state };
-      state = "in_progress"; return { status: "reserved", id: "offline-batch" };
-    }, advance: async () => {}, complete: async () => assert.fail("不能完成 unknown"),
-    markNeedsReview: async () => { state = "needs_review"; } };
-    const client: ImportWriteClient = { ...sheet.client, appendRows: async () => {
-      attempts++; throw new SheetsError("request_failed", "unknown");
-    } };
-    const d = deps({ client, store });
-    assert.equal((await result(await handleImportCommit(post(), d))).code, "needs_review");
-    assert.equal((await result(await handleImportCommit(post(), d))).code, "needs_review");
-    assert.equal(state, "needs_review");
-    assert.equal(attempts, 1);
+    const { store, log } = fakeStore();
+    const res = await result(await handleImportCommit(post({ mode: "staging", batchId: "IMP-20261213-170000", include: ["legacy"] }), deps(sheet.client, store)));
+    assert.equal(res.code, "nothing");
+    assert.deepEqual(log, []);
+  });
+});
+
+describe("欄位字母", () => {
+  it("封存區超過 26 欄", () => {
+    assert.deepEqual([0, 25, 26, 34].map(columnLetter), ["A", "Z", "AA", "AI"]);
   });
 });

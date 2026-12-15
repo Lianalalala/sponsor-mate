@@ -22,7 +22,7 @@ export class StagingColumnCountError extends SheetsError {
     this.name = "StagingColumnCountError";
     this.rowNumber = rowNumber;
     this.actualColumns = actualColumns;
-    this.message = `⑤舊資料暫存第 ${rowNumber} 列有 ${actualColumns} 欄，預期 ${this.expectedColumns} 欄，請核對試算表。`;
+    this.message = `舊資料封存區第 ${rowNumber} 列有 ${actualColumns} 欄，預期 ${this.expectedColumns} 欄，請核對試算表。`;
   }
 }
 

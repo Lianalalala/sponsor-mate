@@ -5,11 +5,11 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { Callout, PageBody, PageHeader } from "@/components/ui";
+import { TableSkeleton } from "@/components/ui/skeleton";
 import { checkImportAccess } from "@/lib/current-member";
-import { loadExisting, openClubSheet } from "@/lib/import/club-sheet";
+import { openClubSheet } from "@/lib/import/club-sheet";
 
 import ImportWorkspace from "./import-workspace";
-import { TableSkeleton } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = {
   title: "匯入舊資料",
@@ -26,20 +26,21 @@ async function ImportGate() {
     return (
       <Callout tone="error" title="沒有權限">
         <p>匯入舊資料只開放公關長使用。需要的話請聯絡你們社團的公關長。</p>
-        <Link href="/" className="mt-2 inline-block text-text underline">回首頁</Link>
+        <Link href="/dashboard" className="mt-2 inline-block text-text underline">回首頁</Link>
       </Callout>
     );
   }
 
   if (!access.user.clubId) return <Callout tone="info">尚未加入社團，請先完成社團連接。</Callout>;
-  let loaded;
+  // 只確認社團資料庫存在；廠商名單和封存區的內容由各支 API 在伺服器端讀
+  let ready = false;
   try {
-    const sheet = await openClubSheet({ ...access.user, clubId: access.user.clubId });
-    loaded = sheet.status === "ok" ? await loadExisting(sheet.client) : null;
-  } catch { loaded = { status: "error" as const, message: "暫時無法讀取匯入所需資料，尚未執行寫入。" }; }
-  if (!loaded) return <Callout tone="info">尚無可使用的社團資料庫，請先由公關長完成設定。</Callout>;
-  if (loaded.status !== "ok") return <Callout tone="error">{loaded.message}</Callout>;
-  return <ImportWorkspace userEmail={access.user.email} existing={loaded.data} />;
+    ready = (await openClubSheet({ ...access.user, clubId: access.user.clubId })).status === "ok";
+  } catch {
+    return <Callout tone="error">暫時無法連到社團資料庫，請稍後重新整理。</Callout>;
+  }
+  if (!ready) return <Callout tone="info">尚無可使用的社團資料庫，請先由公關長完成設定。</Callout>;
+  return <ImportWorkspace />;
 }
 
 export default function ImportPage() {

@@ -205,9 +205,14 @@ export interface Database {
     resolution_note: string | null;
     resolved_by: string | null;
     resolved_at: Date | null;
+    /** upload 上傳新檔案／staging 從舊資料封存區補寫（migration 011） */
+    kind: Generated<ImportBatchKind>;
+    /** 每個來源的欄位對應（SourceMap[]，只有欄位名稱）；補寫可以沒有 */
+    column_mapping: unknown | null;
   };
 }
 
+export type ImportBatchKind = "upload" | "staging";
 export type ImportBatchStatus = "in_progress" | "needs_review" | "completed" | "released";
 export type ImportBatchStep = "reserved" | "events" | "vendors_create" | "vendors_update" | "records" | "staging";
 

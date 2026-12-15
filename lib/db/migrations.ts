@@ -914,4 +914,48 @@ $$`.execute(db);
       // trigger 函式回到 009 的版本，由重新執行 009 的 up 處理；down 只在 dev 用
     },
   },
+  // 匯入改版（D-041，12/13）：import_batch 多記兩件事
+  // - kind：upload 上傳新檔案／staging 從舊資料封存區補寫（疑似重複、整理失敗、舊版匯入留下的列）
+  // - column_mapping：每個來源的欄位對應（只有欄位名稱和去處，沒有廠商資料），之後重新整理「整理失敗」的列用
+  // 寫入步驟不用改：新流程只寫 vendors_create → vendors_update → staging，trigger 只擋往回走、可以跳過 events、records
+  "2026-12-13-011-import-batch-kind": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .alterTable("import_batch")
+        .addColumn("kind", "text", (col) => col.notNull().defaultTo("upload"))
+        .execute();
+      await db.schema.alterTable("import_batch").addColumn("column_mapping", "jsonb").execute();
+      await db.schema
+        .alterTable("import_batch")
+        .addCheckConstraint("import_batch_kind_valid", sql`kind in ('upload', 'staging')`)
+        .execute();
+      // 欄位對應是 JSON 陣列，最多 20 個來源（舊的批次沒有；新的上傳一定有，由程式檢查）
+      await db.schema
+        .alterTable("import_batch")
+        .addCheckConstraint(
+          "import_batch_column_mapping_shape",
+          sql`column_mapping is null or (jsonb_typeof(column_mapping) = 'array' and jsonb_array_length(column_mapping) between 1 and 20 and pg_column_size(column_mapping) <= 65536)`,
+        )
+        .execute();
+      // kind 和欄位對應建立後就不能改
+      await sql`
+create function import_batch_kind_fixed() returns trigger language plpgsql as $$
+begin
+  if (new.kind, new.column_mapping) is distinct from (old.kind, old.column_mapping) then
+    raise exception 'import batch kind and mapping cannot change'
+      using errcode = 'check_violation', constraint = 'import_batch_kind_fixed';
+  end if;
+  return new;
+end
+$$`.execute(db);
+      await sql`create trigger import_batch_kind_fixed before update on import_batch for each row execute function import_batch_kind_fixed()`.execute(db);
+    },
+
+    async down(db: Kysely<unknown>) {
+      await sql`drop trigger import_batch_kind_fixed on import_batch`.execute(db);
+      await sql`drop function import_batch_kind_fixed()`.execute(db);
+      await db.schema.alterTable("import_batch").dropColumn("column_mapping").execute();
+      await db.schema.alterTable("import_batch").dropColumn("kind").execute();
+    },
+  },
 };

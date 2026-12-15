@@ -27,11 +27,11 @@ const tables = (patch: Partial<Record<"vendors" | "events" | "records", SheetCel
 
 describe("讀社團試算表①②③", () => {
   it("剛建好的空表：三個清單都是空的", () => {
-    assert.deepEqual(parseExistingSheets(tables()), { vendors: [], events: [], records: [], vendorRows: {} });
+    assert.deepEqual(parseExistingSheets(tables()), { vendors: [], events: [], records: [], vendorRows: {}, vendorDetails: {} });
     // Google 回傳只有標題、連說明列都省略時也一樣
     assert.deepEqual(
       parseExistingSheets({ vendors: [[...VENDOR_COLUMNS]], events: [[...EVENT_COLUMNS]], records: [[...RECORD_COLUMNS]] }),
-      { vendors: [], events: [], records: [], vendorRows: {} },
+      { vendors: [], events: [], records: [], vendorRows: {}, vendorDetails: {} },
     );
   });
 
