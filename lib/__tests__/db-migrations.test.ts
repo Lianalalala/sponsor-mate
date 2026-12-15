@@ -29,7 +29,7 @@ describe("migration 名稱", () => {
 describe("建表（up）", () => {
   it("依序建立社團三張表，再建立建表作業紀錄", async () => {
     const tables = (await sqlOf("up")).flatMap((s) => s.match(/^create table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch", "user_profile", "mail_draft", "mail_draft_revision", "mail_review_event", "mail_send_attempt", "mail_writeback_job", "mail_send_conflict"]);
+    assert.deepEqual(tables, ["club", "club_member", "club_connection", "spreadsheet_provisioning", "import_batch", "user_profile", "mail_draft", "mail_draft_revision", "mail_review_event", "mail_send_attempt", "mail_writeback_job", "mail_send_conflict", "vendor_assignment"]);
   });
 
   it("club：id、名稱、建立時間", async () => {
@@ -121,7 +121,7 @@ describe("建表（up）", () => {
 describe("還原（down）", () => {
   it("反過來刪：先刪建表作業紀錄，最後刪 club", async () => {
     const dropped = (await sqlOf("down")).flatMap((s) => s.match(/^drop table "(\w+)"/)?.[1] ?? []);
-    assert.deepEqual(dropped, ["mail_send_conflict", "mail_writeback_job", "mail_send_attempt", "mail_review_event", "mail_draft_revision", "mail_draft", "user_profile", "import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
+    assert.deepEqual(dropped, ["vendor_assignment", "mail_send_conflict", "mail_writeback_job", "mail_send_attempt", "mail_review_event", "mail_draft_revision", "mail_draft", "user_profile", "import_batch", "spreadsheet_provisioning", "club_connection", "club_member", "club"]);
   });
 });
 
@@ -202,5 +202,29 @@ describe("略過匯入（102，M5）", () => {
     assert.match(up, /alter table "club" add column "import_skipped_at" timestamptz$/m);
     const down = (await migrationSql(migrations["2026-12-16-102-club-import-skipped"], "down")).join("\n");
     assert.match(down, /alter table "club" drop column "import_skipped_at"/);
+  });
+});
+
+describe("分配廠商 vendor_assignment（B 線 M7）", () => {
+  it("同一社團、同一活動、同一家廠商只能有一筆分配（主鍵）", async () => {
+    const sql = createStatement(await sqlOf("up"), "vendor_assignment");
+    assert.match(sql, /constraint "vendor_assignment_pkey" primary key \("club_id", "event_id", "vendor_id"\)/);
+  });
+  it("屬於某個社團，社團刪除時分配一起刪；email 一律小寫、不能空白", async () => {
+    const sql = createStatement(await sqlOf("up"), "vendor_assignment");
+    assert.match(sql, /"club_id" uuid not null references "club" \("id"\) on delete cascade/);
+    assert.match(sql, /"assignee_email" text not null/);
+    assert.match(sql, /"assigned_by" text not null/);
+    assert.match(sql, /"assigned_at" timestamptz default now\(\) not null/);
+    assert.match(sql, /check \(assignee_email = lower\(assignee_email\) and btrim\(assignee_email\) <> ''\)/);
+  });
+  it("活動ID、廠商ID 的格式跟試算表一致", async () => {
+    const sql = createStatement(await sqlOf("up"), "vendor_assignment");
+    assert.match(sql, /check \(event_id ~ '\^E-\[0-9\]\+\$'\)/);
+    assert.match(sql, /check \(vendor_id ~ '\^V-\[0-9\]\+\$'\)/);
+  });
+  it("還原時刪掉這張表", async () => {
+    const down = await sqlOf("down");
+    assert.ok(down.some((s) => s.startsWith('drop table "vendor_assignment"')));
   });
 });

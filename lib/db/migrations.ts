@@ -1016,4 +1016,33 @@ $$`.execute(db);
       await db.schema.alterTable("club").dropColumn("import_skipped_at").execute();
     },
   },
+
+  // ── B 線（2026-12-16-2xx）──────────────────────────────────────────
+  // 分配廠商（M7，12/15）：分配以「活動」為單位，同一家廠商在不同活動可以分給不同人。
+  // vendor_id、event_id 是社團試算表上的 ID（跟 mail_draft 一樣）；寫入前由伺服器再檢查
+  // 操作者是公關長、被分配的人是社團成員、廠商與活動存在、廠商沒有要求停止聯絡（lib/assignments/service.ts）。
+  "2026-12-16-201-vendor-assignment": {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable("vendor_assignment")
+        .addColumn("club_id", "uuid", (col) => col.notNull().references("club.id").onDelete("cascade"))
+        .addColumn("event_id", "text", (col) => col.notNull())
+        .addColumn("vendor_id", "text", (col) => col.notNull())
+        // 被分配的組員（或公關長自己）的 email，一律小寫
+        .addColumn("assignee_email", "text", (col) => col.notNull())
+        .addColumn("assigned_by", "text", (col) => col.notNull())
+        .addColumn("assigned_at", "timestamptz", (col) => col.notNull().defaultTo(sql`now()`))
+        .addPrimaryKeyConstraint("vendor_assignment_pkey", ["club_id", "event_id", "vendor_id"])
+        .addCheckConstraint("vendor_assignment_email_lowercase", sql`assignee_email = lower(assignee_email) and btrim(assignee_email) <> ''`)
+        .addCheckConstraint("vendor_assignment_event_id_format", sql`event_id ~ '^E-[0-9]+$'`)
+        .addCheckConstraint("vendor_assignment_vendor_id_format", sql`vendor_id ~ '^V-[0-9]+$'`)
+        .execute();
+      // 待辦「分配給我」每次打開都要查
+      await db.schema.createIndex("vendor_assignment_assignee_idx").on("vendor_assignment").columns(["club_id", "assignee_email"]).execute();
+    },
+
+    async down(db: Kysely<unknown>) {
+      await db.schema.dropTable("vendor_assignment").execute();
+    },
+  },
 };

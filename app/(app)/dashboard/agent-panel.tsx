@@ -1,32 +1,25 @@
 "use client";
 
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, use, useEffect, useRef, useState } from "react";
 
+import AssignmentCard from "@/components/assistant/assignment-card";
 import CreateEventCard, { type CreatedEvent } from "@/components/assistant/create-event-card";
+import DraftCard from "@/components/assistant/draft-card";
+import type { DraftCardData } from "@/lib/agent/cards";
+import type { AssignmentCard as AssignmentCardData } from "@/lib/agent/assignment-tools";
+import { GuideCards, ImportDoneNotice } from "@/components/assistant/home-guide";
 import { resumeMessage } from "@/lib/agent/create-event-card";
-import type { HomeEmptyState } from "@/lib/agent/home-empty";
-import {
-  Badge, Button, ButtonLink, Callout, Card, cn, Field, IconArrowRight, IconEdit, IconFile, IconRefresh, IconSend, Input,
-  SectionLabel, Spinner, StatusChip, Textarea, type StatusKey,
-} from "@/components/ui";
+import { importDoneCount, type HomeEmptyState } from "@/lib/agent/home-empty";
+import { askFromQuery } from "@/lib/tasks/ask";
+import { mergeStep, splitLines, type StepView } from "@/lib/agent/stream-parse";
+import { restoreTurns, saveTurns } from "@/lib/agent/chat-storage";
+import type { SummaryChip } from "@/lib/tasks/summary";
+import { Badge, Button, ButtonLink, Callout, Card, cn, IconArrowRight, IconCheck, IconClose, IconSend, SectionLabel, Spinner } from "@/components/ui";
 
-// 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁）。對話只存在這個頁面，重新整理就清空。
+// 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁；M8 起公關長與組員都用這一頁）。
+// ?ask=<文字>：從待辦「請 Agent 擬稿」、⌘K 指令面板帶過來，進來後自動送出一次，再從網址拿掉。
 
-interface DraftCardData {
-  id: string;
-  eventId: string;
-  eventName: string;
-  revision: number;
-  vendorName: string;
-  to: string[];
-  subject: string;
-  body: string;
-  attachments: string[];
-  approved: boolean;
-  sendStatus: "sending" | "sent" | "failed" | "unknown" | null;
-}
 interface VendorProposal {
   id: string;
   name: string;
@@ -51,6 +44,12 @@ interface Turn {
   resumeFor?: string;
   /** 建立活動後自動送出的接續訊息：畫面上只顯示成小字 */
   note?: string;
+  /** 分配確認卡（M7） */
+  assignments?: AssignmentCardData[];
+  /** Agent 這一輪做了哪些事（工具步驟，M6 P1） */
+  steps?: StepView[];
+  /** 從 sessionStorage 還原的信件卡片：只存 ID，顯示時重新向伺服器讀（卡片狀態以伺服器為準） */
+  draftIds?: string[];
 }
 interface VendorUpdateProposal {
   id: string;
@@ -66,51 +65,118 @@ async function post(url: string, body: object) {
   return data;
 }
 
-const SUGGESTIONS = [
-  "這學期有哪些活動？",
-  "有哪些已核准、還沒寄出的邀約信？",
-  "幫最近的活動寫邀約信給還沒聯絡的廠商",
-  "今天還能寄幾封信？",
-];
+const SUGGESTIONS: Record<"pr_lead" | "member", string[]> = {
+  pr_lead: [
+    "這學期有哪些活動？",
+    "有哪些已核准、還沒寄出的邀約信？",
+    "幫最近的活動寫邀約信給還沒聯絡的廠商",
+    "把還沒分配的廠商平均分給大家",
+    "今天還能寄幾封信？",
+  ],
+  member: [
+    "分配給我的廠商有哪些？",
+    "幫我寫邀約信給還沒聯絡的廠商",
+    "我的信有哪些還沒寄出？",
+  ],
+};
 
-export default function AgentPanel({ greeting, emptyState }: { greeting: string; emptyState: Promise<HomeEmptyState> }) {
+export default function AgentPanel({ greeting, emptyState, role, storageKey, summary }: {
+  greeting: string; emptyState: Promise<HomeEmptyState>; role: "pr_lead" | "member";
+  /** sessionStorage 的 key（依登入者區分；伺服器端算好的雜湊，不含 email） */
+  storageKey: string;
+  /** 今日摘要（程式算好的數字，M6 P1） */
+  summary?: Promise<SummaryChip[]>;
+}) {
+  const router = useRouter();
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [live, setLive] = useState<{ text: string; steps: StepView[] } | null>(null);
+  // 換頁不清空對話（M6 P1）：存在 sessionStorage（只在這個瀏覽器分頁，關掉就清掉；不存資料庫，D-038）
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const saved = restoreTurns<Turn>(storageKey);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 只在第一次掛上時從 sessionStorage（外部儲存）還原一次
+    if (saved.length) setTurns(saved);
+  }, [storageKey]);
+  // 空的對話不寫（第一次掛上時 turns 還是空的，不能把剛要還原的內容蓋掉）
+  useEffect(() => { if (restored.current && turns.length > 0) saveTurns(storageKey, turns); }, [storageKey, turns]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // 側邊欄「問 Agent」等入口帶 ?focus=agent 進來時，直接把游標放進輸入框
-  const focusAgent = useSearchParams().get("focus") === "agent";
+  const searchParams = useSearchParams();
+  const focusAgent = searchParams.get("focus") === "agent";
+  // 匯入完成導回首頁（/dashboard?from=import&created=N）：顯示不呼叫 AI 的訊息
+  const importDone = importDoneCount(searchParams.get("from"), searchParams.get("created"));
 
   useEffect(() => { if (focusAgent) inputRef.current?.focus(); }, [focusAgent]);
+  // ?ask=…：自動送出一次（StrictMode 下 effect 會跑兩次，用 ref 擋掉第二次），然後從網址拿掉，重新整理不會重送
+  const ask = askFromQuery(searchParams.get("ask"));
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!ask || asked.current) return;
+    asked.current = true;
+    router.replace("/dashboard", { scroll: false });
+    void send(ask, undefined, restoreTurns<Turn>(storageKey));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns, busy]);
 
-  async function send(text: string, note?: string) {
+  /** base：要接在哪段對話後面（從 ?ask 進來時，state 還沒還原完，直接用 sessionStorage 的內容） */
+  async function send(text: string, note?: string, base: Turn[] = turns) {
     const content = text.trim();
     if (!content || busy) return;
-    const next: Turn[] = [...turns, { role: "user", content, note }];
+    const next: Turn[] = [...base, { role: "user", content, note }];
     setTurns(next);
     setDraft("");
     setError("");
     setBusy(true);
+    setLive({ text: "", steps: [] });
+    let streamedText = "";
+    let steps: StepView[] = [];
     try {
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ turns: next.map(({ role, content }) => ({ role, content })) }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Agent 暫時沒辦法回答，請稍後再試。");
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? "Agent 暫時沒辦法回答，請稍後再試。");
+      }
+      // 串流：文字逐字出現、工具步驟即時更新；最後的 done 帶卡片（卡片內容由伺服器從 Neon 讀）
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = "";
+      let data: Record<string, unknown> | null = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const parsed = splitLines(rest, value);
+        rest = parsed.rest;
+        for (const raw of parsed.events) {
+          const event = raw as { type: string; text?: string; id?: string; state?: StepView["state"]; label?: string; reply?: Record<string, unknown>; message?: string };
+          if (event.type === "text" && event.text) streamedText += event.text;
+          else if (event.type === "step" && event.id && event.state && event.label) steps = mergeStep(steps, { id: event.id, state: event.state, label: event.label });
+          else if (event.type === "done" && event.reply) data = event.reply;
+          else if (event.type === "error") throw new Error(event.message ?? "Agent 暫時沒辦法回答，請稍後再試。");
+        }
+        setLive({ text: streamedText, steps });
+      }
+      if (!data) throw new Error("Agent 的回答中斷了，請再試一次。");
       setTurns([...next, {
-        role: "assistant", content: data.text, links: data.links, drafts: data.drafts, vendors: data.vendors, vendorUpdates: data.vendorUpdates,
-        createEvent: data.createEvent ?? null,
+        role: "assistant", content: String(data.text ?? ""), links: data.links as Turn["links"], drafts: data.drafts as Turn["drafts"],
+        vendors: data.vendors as Turn["vendors"], vendorUpdates: data.vendorUpdates as Turn["vendorUpdates"],
+        createEvent: (data.createEvent as Turn["createEvent"]) ?? null, assignments: data.assignments as Turn["assignments"], steps,
         // 接續訊息不再當成「原本的要求」，避免建立第二個活動後又重複一次
         resumeFor: note ? "" : content,
       }]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      setLive(null);
       setBusy(false);
     }
   }
@@ -131,6 +197,7 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
   return (
     <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", empty ? "pt-[12vh]" : "min-h-[calc(100vh-3rem)] pt-6")}>
       {empty && <h2 className="mb-4 text-display font-semibold text-text">{greeting}</h2>}
+      {importDone !== null && <div className={empty ? "mb-4" : "mb-5"}><ImportDoneNotice count={importDone} onCreateEvent={openCreateEvent} /></div>}
 
       {!empty && (
         <ol className="flex-1 space-y-5 pb-6">
@@ -142,11 +209,15 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
                 <p className="max-w-[85%] whitespace-pre-wrap rounded-card bg-subtle px-3 py-2 text-body text-text">{turn.content}</p>
               ) : (
                 <div className="space-y-3">
+                  {turn.steps && turn.steps.length > 0 && <Steps steps={turn.steps} />}
                   <p className="whitespace-pre-wrap text-body leading-relaxed text-text">{turn.content}</p>
                   {turn.createEvent && (
                     <CreateEventCard
                       onCreated={(event: CreatedEvent) => void send(resumeMessage(event, turn.resumeFor ?? ""), `已建立活動「${event.name}」`)}
                     />
+                  )}
+                  {turn.assignments && turn.assignments.length > 0 && (
+                    <ul className="space-y-3">{turn.assignments.map((a, j) => <AssignmentCard key={`${a.eventId}-${j}`} card={a} />)}</ul>
                   )}
                   {turn.vendorUpdates && turn.vendorUpdates.length > 0 && (
                     <ul className="space-y-3">{turn.vendorUpdates.map((u) => <VendorUpdateCard key={u.id} update={u} />)}</ul>
@@ -156,6 +227,9 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
                   )}
                   {turn.drafts && turn.drafts.length > 0 && (
                     <ul className="space-y-3">{turn.drafts.map((d) => <DraftCard key={d.id} draft={d} />)}</ul>
+                  )}
+                  {turn.draftIds && turn.draftIds.length > 0 && (
+                    <ul className="space-y-3">{turn.draftIds.map((id) => <RestoredDraft key={id} draftId={id} />)}</ul>
                   )}
                   {turn.links && turn.links.length > 0 && (
                     <div className="flex flex-wrap gap-2">
@@ -171,10 +245,14 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
               )}
             </li>
           ))}
-          {busy && (
-            <li className="flex items-center gap-2 text-table text-text-muted" role="status">
-              <Spinner />
-              Agent 正在處理…（寫邀約信會比較久）
+          {busy && live && (
+            <li className="space-y-3" aria-live="polite">
+              {live.steps.length > 0 && <Steps steps={live.steps} />}
+              {live.text ? (
+                <p className="whitespace-pre-wrap text-body leading-relaxed text-text">{live.text}</p>
+              ) : live.steps.length === 0 ? (
+                <p className="flex items-center gap-2 text-table text-text-muted" role="status"><Spinner />Agent 正在想…</p>
+              ) : null}
             </li>
           )}
           <div ref={endRef} />
@@ -183,6 +261,11 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
 
       <div className={empty ? "" : "sticky bottom-0 bg-canvas pt-2 pb-4"}>
         {error && <Callout tone="error" className="mb-2">{error}</Callout>}
+        {summary && (
+          <Suspense fallback={null}>
+            <SummaryChips summary={summary} disabled={busy} onAsk={(prompt) => void send(prompt)} />
+          </Suspense>
+        )}
         <form
           onSubmit={(e) => { e.preventDefault(); void send(draft); }}
           className="rounded-card border border-border bg-canvas px-3 pt-2.5 pb-2 shadow-sm focus-within:border-rose focus-within:ring-2 focus-within:ring-rose-soft"
@@ -215,13 +298,13 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
             </Suspense>
             <SectionLabel className="mb-2">可以這樣問</SectionLabel>
             <div className="flex flex-wrap gap-2">
-              {SUGGESTIONS.map((s) => (
+              {SUGGESTIONS[role].map((s) => (
                 <Button key={s} variant="secondary" size="sm" onClick={() => void send(s)} disabled={busy} className="rounded-full">
                   {s}
                 </Button>
               ))}
             </div>
-            <p className="mt-6 text-caption text-text-faint">Agent 可以查資料、幫你寫邀約信草稿；核准和寄出都要由你在邀約信頁逐封確認。</p>
+            <p className="mt-6 text-caption text-text-faint">Agent 可以查資料、幫你寫邀約信草稿；每一封信都要由你在卡片上確認後才會寄出或送審。</p>
           </div>
         )}
       </div>
@@ -229,188 +312,63 @@ export default function AgentPanel({ greeting, emptyState }: { greeting: string;
   );
 }
 
-// 對話裡的信件卡片。按「核准並寄出」＝公關長看過這一版、逐封核准後寄出（走現有的核准與寄出 API，寄前檢核照跑）。
-function DraftCard({ draft: initial }: { draft: DraftCardData }) {
-  const [draft, setDraft] = useState(initial);
-  const [state, setState] = useState<"open" | "later" | "sent" | "unknown">(
-    draft.sendStatus === "sent" ? "sent" : draft.sendStatus === "unknown" || draft.sendStatus === "sending" ? "unknown" : "open",
-  );
-  const [expanded, setExpanded] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [subject, setSubject] = useState(initial.subject);
-  const [body, setBody] = useState(initial.body);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const mailHref = `/mail?event=${encodeURIComponent(draft.eventId)}`;
-  const canSend = draft.to.length > 0;
-
-  // 在卡片裡直接改信：存成新版本（跟邀約信頁同一個 API），改過的信要重新核准
-  async function saveEdit() {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await post("/api/mail-drafts/save", { draftId: draft.id, revision: draft.revision, subject, body });
-      const changed = r.revision !== draft.revision;
-      setDraft({ ...draft, revision: r.revision, subject: subject.trim(), body: body.trim(), approved: changed ? false : draft.approved });
-      setEditing(false);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function regenerate() {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await post("/api/mail-drafts/regenerate", { draftId: draft.id, revision: draft.revision });
-      setDraft({ ...draft, revision: r.revision, subject: r.subject, body: r.body, to: r.to, attachments: r.attachments, approved: false });
-      setSubject(r.subject);
-      setBody(r.body);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function approveAndSend() {
-    if (!window.confirm(`確定要寄出給 ${draft.to.join("、")}？\n主旨：${draft.subject}\n寄出後無法收回。`)) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (!draft.approved) await post("/api/mail-drafts/approve", { draftId: draft.id, revision: draft.revision });
-      const result = await post("/api/mail-send", { draftId: draft.id, revision: draft.revision, requestId: crypto.randomUUID() });
-      setState(result.status === "sent" ? "sent" : "unknown");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const chip: { status: StatusKey; label?: string } =
-    state === "sent" ? { status: "sent" }
-      : state === "unknown" ? { status: initial.sendStatus === "sending" ? "sending" : "unknown" }
-      : initial.sendStatus === "failed" ? { status: "failed" }
-      : draft.approved ? { status: "approved" } : { status: "draft", label: "待核准" };
-
-  if (state === "later") {
-    return (
-      <li>
-        <Card className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-table text-text-muted">
-          <span>「{draft.vendorName}」的信已留在待核准。</span>
-          <Link href={mailHref} className="text-text underline underline-offset-4 hover:text-text-muted">之後到邀約信頁處理</Link>
-          <Button variant="ghost" size="sm" onClick={() => setState("open")}>打開</Button>
-        </Card>
-      </li>
-    );
-  }
-
+/** 今日摘要：程式算好的數字，點了送出對應的指令給 Agent */
+function SummaryChips({ summary, disabled, onAsk }: { summary: Promise<SummaryChip[]>; disabled: boolean; onAsk: (prompt: string) => void }) {
+  const chips = use(summary);
+  if (chips.length === 0) return null;
   return (
-    <li>
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-          <span className="text-body font-medium text-text">{draft.vendorName}</span>
-          <span className="text-table text-text-muted">{draft.eventName}</span>
-          <StatusChip status={chip.status} label={chip.label} className="ml-auto" />
-        </div>
-        <div className="space-y-3 px-4 py-3">
-          <dl className="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-table">
-            <dt className="text-text-muted">收件人</dt>
-            <dd className="break-words text-text">{canSend ? draft.to.join("、") : "（沒有 Email）"}</dd>
-            {!editing && (
-              <>
-                <dt className="text-text-muted">主旨</dt>
-                <dd className="break-words font-medium text-text">{draft.subject}</dd>
-              </>
-            )}
-            <dt className="text-text-muted">附件</dt>
-            <dd>
-              {draft.attachments.length ? (
-                <ul className="flex flex-wrap gap-1.5">
-                  {draft.attachments.map((a) => (
-                    <li key={a} className="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-1.5 py-0.5 text-caption text-text">
-                      <IconFile size={12} className="text-text-muted" />
-                      企劃書 {a}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="text-text-muted">無</span>
-              )}
-            </dd>
-          </dl>
-          {editing ? (
-            <div className="space-y-3 border-t border-border pt-3">
-              <Field label="主旨">
-                {(p) => <Input {...p} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={150} />}
-              </Field>
-              <Field label="內文">
-                {(p) => <Textarea {...p} value={body} onChange={(e) => setBody(e.target.value)} rows={14} />}
-              </Field>
-              <div className="flex gap-2">
-                <Button variant="primary" size="sm" disabled={busy || !subject.trim() || !body.trim()} onClick={() => void saveEdit()}>
-                  {busy ? "儲存中…" : draft.approved ? "儲存（要重新核准）" : "儲存"}
-                </Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEditing(false); setSubject(draft.subject); setBody(draft.body); }}>取消</Button>
-              </div>
-            </div>
-          ) : (
-            <div className="border-t border-border pt-3">
-              <p className={cn("whitespace-pre-wrap text-body leading-relaxed text-text", !expanded && "line-clamp-6")}>{draft.body}</p>
-              <button type="button" onClick={() => setExpanded(!expanded)} className="mt-1 text-caption text-text-muted hover:text-text">{expanded ? "收起" : "看完整內容"}</button>
-            </div>
-          )}
-          {error && <Callout tone="error">{error}</Callout>}
-          {state === "unknown" && <Callout tone="warning">已呼叫 Gmail，但結果不明。請到社團 Gmail 的寄件備份確認，不要重寄。</Callout>}
-        </div>
-        {state === "open" && !editing && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border bg-surface px-4 py-2.5">
-            {canSend ? (
-              <Button variant="primary" size="sm" icon={<IconSend size={12} />} disabled={busy} onClick={() => void approveAndSend()}>
-                {busy ? "寄送中…" : draft.approved ? "寄出" : "核准並寄出"}
-              </Button>
-            ) : (
-              <span className="text-table text-orange-fg">沒有 Email，不能用系統寄出</span>
-            )}
-            <Button variant="secondary" size="sm" icon={<IconEdit size={12} />} disabled={busy} onClick={() => { setEditing(true); setExpanded(true); }}>修改</Button>
-            <Button variant="secondary" size="sm" disabled={busy} onClick={() => setState("later")}>稍後處理</Button>
-            <Button variant="secondary" size="sm" icon={<IconRefresh size={12} />} disabled={busy} onClick={() => void regenerate()} title="廠商或活動資料改過時，用試算表最新資料重寫（要重新核准）">用最新資料重寫</Button>
-            <Link href={mailHref} className="ml-auto inline-flex items-center gap-1 text-table text-text-muted hover:text-text">
-              邀約信頁 <IconArrowRight size={12} />
-            </Link>
-          </div>
-        )}
-      </Card>
-    </li>
+    <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label="今日摘要">
+      <span className="text-caption text-text-faint">今天</span>
+      {chips.map((c) => (
+        <button
+          key={c.key}
+          type="button"
+          disabled={disabled}
+          onClick={() => onAsk(c.prompt)}
+          className="inline-flex h-6 items-center rounded-control border border-border bg-canvas px-2 text-caption tabular-nums text-text-muted hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-rose disabled:opacity-50"
+        >
+          {c.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
-// 首頁空狀態入口：廠商名單空 → 匯入資料；活動紀錄空 → 建立活動；都有資料就不顯示
-function EmptyStateEntries({ emptyState, onCreateEvent }: { emptyState: Promise<HomeEmptyState>; onCreateEvent: () => void }) {
-  const { showImport, showCreateEvent } = use(emptyState);
-  if (!showImport && !showCreateEvent) return null;
+/** Agent 這一輪做了哪些事：✓ 完成、⋯ 執行中、✕ 沒有完成 */
+function Steps({ steps }: { steps: StepView[] }) {
   return (
-    <Card className="mb-6">
-      <p className="border-b border-border px-4 py-2.5 text-body font-semibold text-text">先把資料準備好</p>
-      <ul className="divide-y divide-border text-table">
-        {showImport && (
-          <li className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <span className="flex-1 text-text-muted">廠商名單還是空的。把以前的廠商資料匯進來，Agent 才能幫你寫信。</span>
-            <ButtonLink href="/import" variant="primary" size="sm">匯入資料</ButtonLink>
-          </li>
-        )}
-        {showCreateEvent && (
-          <li className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <span className="flex-1 text-text-muted">活動紀錄還是空的。上傳企劃書建立這學期的活動。</span>
-            <Button variant="primary" size="sm" onClick={onCreateEvent}>建立活動</Button>
-          </li>
-        )}
-      </ul>
-    </Card>
+    <ul className="space-y-1 rounded-control border border-border bg-surface px-3 py-2 text-table text-text-muted" aria-label="Agent 的步驟">
+      {steps.map((s) => (
+        <li key={s.id} className="flex items-center gap-2">
+          {s.state === "running" ? <Spinner /> : s.state === "done" ? <IconCheck size={12} className="text-green-dot" /> : <IconClose size={12} className="text-red-dot" />}
+          <span className={s.state === "running" ? "text-text" : undefined}>{s.label}{s.state === "running" ? "…" : ""}</span>
+        </li>
+      ))}
+    </ul>
   );
+}
+
+/** 還原的信件卡片：重新向伺服器讀目前狀態（權限也由伺服器再檢查） */
+function RestoredDraft({ draftId }: { draftId: string }) {
+  const [card, setCard] = useState<DraftCardData | null | "gone">(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/mail-drafts/card", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId }) })
+      .then(async (res) => (res.ok ? ((await res.json()).card as DraftCardData) : "gone" as const))
+      .catch(() => "gone" as const)
+      .then((c) => { if (alive) setCard(c); });
+    return () => { alive = false; };
+  }, [draftId]);
+  if (card === "gone") return null;
+  if (!card) return <li><Card className="flex items-center gap-2 px-4 py-3 text-table text-text-muted"><Spinner />讀取信件卡片…</Card></li>;
+  return <DraftCard draft={card} />;
+}
+
+// 首頁新使用者引導：活動紀錄、廠商名單空的時候，在輸入框下方顯示引導卡（M6）
+function EmptyStateEntries({ emptyState, onCreateEvent }: { emptyState: Promise<HomeEmptyState>; onCreateEvent: () => void }) {
+  const state = use(emptyState);
+  if (!state.showImport && !state.showCreateEvent) return null;
+  return <div className="mb-6"><GuideCards state={state} onCreateEvent={onCreateEvent} /></div>;
 }
 
 /** 確認卡外框：標頭（標題＋狀態）＋內容＋底部按鈕列 */

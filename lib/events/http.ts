@@ -8,6 +8,7 @@
 import { readClubConnectConfig } from "../club-connect/deps.ts";
 import { getClubModel } from "../ai/model.ts";
 import { getCurrentUser } from "../current-member.ts";
+import type { MemberRole } from "../members.ts";
 import { NEW_EVENT_STATUSES, checkProposalFile, validateEventInput, type EventStatus } from "./input.ts";
 import { readProposal } from "./proposal-ai.ts";
 import { createEvent, EventError, updateEvent, updateEventStatus, type Lead } from "./service.ts";
@@ -15,7 +16,12 @@ import { createEvent, EventError, updateEvent, updateEventStatus, type Lead } fr
 export const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 export const fail = (status: number, error: string) => json({ error }, status);
 
-async function leadOf(request: Request): Promise<Lead | Response> {
+/** 登入者（公關長或組員）；組員能做的事由各 API 再檢查（例如只能操作分配給自己的廠商） */
+export interface Actor extends Lead {
+  role: MemberRole;
+}
+
+async function actorOf(request: Request, allowMember: boolean): Promise<Actor | Response> {
   const config = readClubConnectConfig();
   if (!config) return fail(503, "系統還沒設定好，請聯絡專案開發者。");
   const origin = request.headers.get("origin");
@@ -23,8 +29,9 @@ async function leadOf(request: Request): Promise<Lead | Response> {
   if (!sameOrigin) return fail(403, "這次的請求無效，請重新整理頁面再試。");
   const user = await getCurrentUser(request.headers);
   if (!user) return fail(401, "請先登入。");
-  if (user.role !== "pr_lead" || !user.clubId) return fail(403, "只有公關長可以建立和修改活動。");
-  return { id: user.id, email: user.email, clubId: user.clubId };
+  if (!user.clubId || !user.role) return fail(403, "你不在這個社團的成員名單裡，請聯絡公關長。");
+  if (user.role !== "pr_lead" && !allowMember) return fail(403, "只有公關長可以建立和修改活動。");
+  return { id: user.id, email: user.email, clubId: user.clubId, role: user.role };
 }
 
 async function proposalFrom(form: FormData): Promise<{ fileName: string; bytes: Uint8Array } | string> {
@@ -41,13 +48,14 @@ export const modelFor = (clubId: string) =>
     getEncryptionKey: () => Buffer.from(process.env.TOKEN_ENCRYPTION_KEY ?? "", "base64"),
   });
 
-/** 檢查來源、登入、公關長；EventError 的訊息直接給使用者看，其他錯誤只回固定訊息 */
-export function guard(handler: (request: Request, lead: Lead) => Promise<Response>, knownErrors: (new (...args: never[]) => Error)[] = []) {
+type KnownErrors = (new (...args: never[]) => Error)[];
+
+function wrap<A extends Lead>(resolve: (request: Request) => Promise<A | Response>, handler: (request: Request, actor: A) => Promise<Response>, knownErrors: KnownErrors) {
   return async (request: Request) => {
     try {
-      const lead = await leadOf(request);
-      if (lead instanceof Response) return lead;
-      return await handler(request, lead);
+      const actor = await resolve(request);
+      if (actor instanceof Response) return actor;
+      return await handler(request, actor);
     } catch (error) {
       if (error instanceof EventError || knownErrors.some((E) => error instanceof E)) return fail(400, (error as Error).message);
       // 本機開發時多印訊息方便除錯；部署後只記錯誤類型，不記內容
@@ -56,6 +64,19 @@ export function guard(handler: (request: Request, lead: Lead) => Promise<Respons
       return fail(500, "處理時發生錯誤，請再試一次。");
     }
   };
+}
+
+/** 檢查來源、登入、公關長；EventError 的訊息直接給使用者看，其他錯誤只回固定訊息 */
+export function guard(handler: (request: Request, lead: Lead) => Promise<Response>, knownErrors: KnownErrors = []) {
+  return wrap<Actor>((request) => actorOf(request, false), (request, actor) => handler(request, { id: actor.id, email: actor.email, clubId: actor.clubId }), knownErrors);
+}
+
+/**
+ * M8：公關長和組員都能呼叫（首頁 Agent、草稿、寄信）。handler 拿到 role，
+ * 組員能做的事要在 handler 裡再檢查（lib/mail-drafts/access.ts），不能只靠前端或 prompt。
+ */
+export function memberGuard(handler: (request: Request, actor: Actor) => Promise<Response>, knownErrors: KnownErrors = []) {
+  return wrap<Actor>((request) => actorOf(request, true), handler, knownErrors);
 }
 
 export const readProposalHandler = guard(async (request, lead) => {

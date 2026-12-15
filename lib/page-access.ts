@@ -6,17 +6,18 @@ import type { MemberRole } from "./members.ts";
 /** member：組員和公關長都能進；pr_lead：只有公關長 */
 export type PageNeed = "member" | "pr_lead";
 
-export type PageAccess = { allowed: true } | { allowed: false; redirectTo: "/" | "/work" };
+export type PageAccess = { allowed: true } | { allowed: false; redirectTo: "/" | "/dashboard" };
 
 export function pageAccessFor(role: MemberRole | null | undefined, need: PageNeed): PageAccess {
-  // 沒登入、或不在成員名單：回首頁（首頁會請他登入或聯絡公關長）
+  // 沒登入、或不在成員名單：回 Landing 頁（會請他登入或聯絡公關長）
   if (!role) return { allowed: false, redirectTo: "/" };
-  // 組員打開公關長專用頁：帶回自己的「我的工作」
-  if (need === "pr_lead" && role !== "pr_lead") return { allowed: false, redirectTo: "/work" };
+  // 組員打開公關長專用頁：帶回首頁（M8：組員也用首頁 Agent）
+  if (need === "pr_lead" && role !== "pr_lead") return { allowed: false, redirectTo: "/dashboard" };
   return { allowed: true };
 }
 
-/** 登入後的「首頁」：公關長是 dashboard，組員是我的工作 */
-export function homePathFor(role: MemberRole): "/dashboard" | "/work" {
-  return role === "pr_lead" ? "/dashboard" : "/work";
+/** 登入後的「首頁」：M8 起兩種角色都是 /dashboard（跟 Agent 對話的那一頁） */
+export function homePathFor(role: MemberRole): "/dashboard" {
+  void role;
+  return "/dashboard";
 }

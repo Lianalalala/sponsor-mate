@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Avatar } from "@/components/ui/avatar";
 import { cn } from "@/components/ui/cn";
@@ -75,9 +75,13 @@ const NAV: Record<MemberRole, NavSection[]> = {
       ],
     },
   ],
+  // M8：組員也用首頁 Agent；待辦取代原本的「我的工作」。設定頁可以刪除自己的帳號（C 線 M11）
   member: [
     {
-      items: [{ href: "/work", label: "我的工作", icon: <IconTasks /> }],
+      items: [
+        { href: "/dashboard", label: "首頁", icon: <IconHome /> },
+        { href: "/tasks", label: "待辦", icon: <IconTasks /> },
+      ],
     },
     {
       title: "紀錄",
@@ -85,6 +89,10 @@ const NAV: Record<MemberRole, NavSection[]> = {
         { href: "/workspace/vendors", label: "廠商", icon: <IconVendor size={12} />, block: "bg-blue-dot" },
         { href: "/workspace/records", label: "往來紀錄", icon: <IconRecord size={12} />, block: "bg-purple-dot" },
       ],
+    },
+    {
+      title: "管理",
+      items: [{ href: "/settings", label: "設定", icon: <IconSettings /> }],
     },
   ],
 };
@@ -101,10 +109,14 @@ export interface AppSidebarProps {
   userName: string;
   /** 選單項目旁的數字，例如待辦件數；key 是 href */
   badges?: Partial<Record<string, number>>;
+  /** 要讀資料才知道的徽章（例如待辦件數）：先顯示選單，算好再補上（M8） */
+  badgesLater?: Promise<Partial<Record<string, number>>>;
   setup?: SetupChecklist | null;
+  /** 開始設定清單也可以晚一點才補上 */
+  setupLater?: Promise<SetupChecklist | null>;
 }
 
-export default function AppSidebar({ role, roleLabel, clubName, userName, badges = {}, setup }: AppSidebarProps) {
+export default function AppSidebar({ role, roleLabel, clubName, userName, badges = {}, badgesLater, setup, setupLater }: AppSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [signOutError, setSignOutError] = useState("");
@@ -206,7 +218,7 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
                         <span className={active ? "text-rose-strong" : "text-text-muted"}>{item.icon}</span>
                       )}
                       <span className="flex-1 truncate">{item.label}</span>
-                      {badge ? <CountBadge count={badge} /> : null}
+                      {badge ? <CountBadge count={badge} /> : badgesLater ? <Suspense fallback={null}><LaterBadge promise={badgesLater} href={item.href} /></Suspense> : null}
                     </Link>
                   </li>
                 );
@@ -219,7 +231,7 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
       {signOutError && <p role="alert" className="px-2 text-caption text-red-fg">{signOutError}</p>}
 
       <div className="mt-auto hidden flex-col gap-2 md:flex">
-        {setup && <SetupCard setup={setup} />}
+        {setup ? <SetupCard setup={setup} /> : setupLater ? <Suspense fallback={null}><LaterSetup promise={setupLater} /></Suspense> : null}
         <div className="flex items-center gap-2 border-t border-border px-1.5 pt-2.5 text-table">
           <Avatar name={userName} size={22} />
           <span className="min-w-0 flex-1 truncate font-medium text-text">{userName}</span>
@@ -228,6 +240,16 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
       </div>
     </aside>
   );
+}
+
+function LaterBadge({ promise, href }: { promise: Promise<Partial<Record<string, number>>>; href: string }) {
+  const count = use(promise)[href];
+  return count ? <CountBadge count={count} /> : null;
+}
+
+function LaterSetup({ promise }: { promise: Promise<SetupChecklist | null> }) {
+  const setup = use(promise);
+  return setup ? <SetupCard setup={setup} /> : null;
 }
 
 const SETUP_HIDE_KEY = "sponsor-mate:setup-card-hidden";
