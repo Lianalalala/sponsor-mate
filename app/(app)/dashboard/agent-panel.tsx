@@ -12,7 +12,10 @@ import { GuideCards, ImportDoneNotice } from "@/components/assistant/home-guide"
 import { resumeMessage } from "@/lib/agent/create-event-card";
 import { importDoneCount, type HomeEmptyState } from "@/lib/agent/home-empty";
 import { askFromQuery } from "@/lib/tasks/ask";
-import { Badge, Button, ButtonLink, Callout, Card, cn, IconArrowRight, IconSend, SectionLabel, Spinner } from "@/components/ui";
+import { mergeStep, splitLines, type StepView } from "@/lib/agent/stream-parse";
+import { restoreTurns, saveTurns } from "@/lib/agent/chat-storage";
+import type { SummaryChip } from "@/lib/tasks/summary";
+import { Badge, Button, ButtonLink, Callout, Card, cn, IconArrowRight, IconCheck, IconClose, IconSend, SectionLabel, Spinner } from "@/components/ui";
 
 // 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁；M8 起公關長與組員都用這一頁）。
 // ?ask=<文字>：從待辦「請 Agent 擬稿」、⌘K 指令面板帶過來，進來後自動送出一次，再從網址拿掉。
@@ -43,6 +46,10 @@ interface Turn {
   note?: string;
   /** 分配確認卡（M7） */
   assignments?: AssignmentCardData[];
+  /** Agent 這一輪做了哪些事（工具步驟，M6 P1） */
+  steps?: StepView[];
+  /** 從 sessionStorage 還原的信件卡片：只存 ID，顯示時重新向伺服器讀（卡片狀態以伺服器為準） */
+  draftIds?: string[];
 }
 interface VendorUpdateProposal {
   id: string;
@@ -73,9 +80,27 @@ const SUGGESTIONS: Record<"pr_lead" | "member", string[]> = {
   ],
 };
 
-export default function AgentPanel({ greeting, emptyState, role }: { greeting: string; emptyState: Promise<HomeEmptyState>; role: "pr_lead" | "member" }) {
+export default function AgentPanel({ greeting, emptyState, role, storageKey, summary }: {
+  greeting: string; emptyState: Promise<HomeEmptyState>; role: "pr_lead" | "member";
+  /** sessionStorage 的 key（依登入者區分；伺服器端算好的雜湊，不含 email） */
+  storageKey: string;
+  /** 今日摘要（程式算好的數字，M6 P1） */
+  summary?: Promise<SummaryChip[]>;
+}) {
   const router = useRouter();
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [live, setLive] = useState<{ text: string; steps: StepView[] } | null>(null);
+  // 換頁不清空對話（M6 P1）：存在 sessionStorage（只在這個瀏覽器分頁，關掉就清掉；不存資料庫，D-038）
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const saved = restoreTurns<Turn>(storageKey);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 只在第一次掛上時從 sessionStorage（外部儲存）還原一次
+    if (saved.length) setTurns(saved);
+  }, [storageKey]);
+  // 空的對話不寫（第一次掛上時 turns 還是空的，不能把剛要還原的內容蓋掉）
+  useEffect(() => { if (restored.current && turns.length > 0) saveTurns(storageKey, turns); }, [storageKey, turns]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -95,36 +120,63 @@ export default function AgentPanel({ greeting, emptyState, role }: { greeting: s
     if (!ask || asked.current) return;
     asked.current = true;
     router.replace("/dashboard", { scroll: false });
-    void send(ask);
+    void send(ask, undefined, restoreTurns<Turn>(storageKey));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns, busy]);
 
-  async function send(text: string, note?: string) {
+  /** base：要接在哪段對話後面（從 ?ask 進來時，state 還沒還原完，直接用 sessionStorage 的內容） */
+  async function send(text: string, note?: string, base: Turn[] = turns) {
     const content = text.trim();
     if (!content || busy) return;
-    const next: Turn[] = [...turns, { role: "user", content, note }];
+    const next: Turn[] = [...base, { role: "user", content, note }];
     setTurns(next);
     setDraft("");
     setError("");
     setBusy(true);
+    setLive({ text: "", steps: [] });
+    let streamedText = "";
+    let steps: StepView[] = [];
     try {
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ turns: next.map(({ role, content }) => ({ role, content })) }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Agent 暫時沒辦法回答，請稍後再試。");
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? "Agent 暫時沒辦法回答，請稍後再試。");
+      }
+      // 串流：文字逐字出現、工具步驟即時更新；最後的 done 帶卡片（卡片內容由伺服器從 Neon 讀）
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = "";
+      let data: Record<string, unknown> | null = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const parsed = splitLines(rest, value);
+        rest = parsed.rest;
+        for (const raw of parsed.events) {
+          const event = raw as { type: string; text?: string; id?: string; state?: StepView["state"]; label?: string; reply?: Record<string, unknown>; message?: string };
+          if (event.type === "text" && event.text) streamedText += event.text;
+          else if (event.type === "step" && event.id && event.state && event.label) steps = mergeStep(steps, { id: event.id, state: event.state, label: event.label });
+          else if (event.type === "done" && event.reply) data = event.reply;
+          else if (event.type === "error") throw new Error(event.message ?? "Agent 暫時沒辦法回答，請稍後再試。");
+        }
+        setLive({ text: streamedText, steps });
+      }
+      if (!data) throw new Error("Agent 的回答中斷了，請再試一次。");
       setTurns([...next, {
-        role: "assistant", content: data.text, links: data.links, drafts: data.drafts, vendors: data.vendors, vendorUpdates: data.vendorUpdates,
-        createEvent: data.createEvent ?? null, assignments: data.assignments,
+        role: "assistant", content: String(data.text ?? ""), links: data.links as Turn["links"], drafts: data.drafts as Turn["drafts"],
+        vendors: data.vendors as Turn["vendors"], vendorUpdates: data.vendorUpdates as Turn["vendorUpdates"],
+        createEvent: (data.createEvent as Turn["createEvent"]) ?? null, assignments: data.assignments as Turn["assignments"], steps,
         // 接續訊息不再當成「原本的要求」，避免建立第二個活動後又重複一次
         resumeFor: note ? "" : content,
       }]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      setLive(null);
       setBusy(false);
     }
   }
@@ -157,6 +209,7 @@ export default function AgentPanel({ greeting, emptyState, role }: { greeting: s
                 <p className="max-w-[85%] whitespace-pre-wrap rounded-card bg-subtle px-3 py-2 text-body text-text">{turn.content}</p>
               ) : (
                 <div className="space-y-3">
+                  {turn.steps && turn.steps.length > 0 && <Steps steps={turn.steps} />}
                   <p className="whitespace-pre-wrap text-body leading-relaxed text-text">{turn.content}</p>
                   {turn.createEvent && (
                     <CreateEventCard
@@ -175,6 +228,9 @@ export default function AgentPanel({ greeting, emptyState, role }: { greeting: s
                   {turn.drafts && turn.drafts.length > 0 && (
                     <ul className="space-y-3">{turn.drafts.map((d) => <DraftCard key={d.id} draft={d} />)}</ul>
                   )}
+                  {turn.draftIds && turn.draftIds.length > 0 && (
+                    <ul className="space-y-3">{turn.draftIds.map((id) => <RestoredDraft key={id} draftId={id} />)}</ul>
+                  )}
                   {turn.links && turn.links.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                       {turn.links.map((link) => (
@@ -189,10 +245,14 @@ export default function AgentPanel({ greeting, emptyState, role }: { greeting: s
               )}
             </li>
           ))}
-          {busy && (
-            <li className="flex items-center gap-2 text-table text-text-muted" role="status">
-              <Spinner />
-              Agent 正在處理…（寫邀約信會比較久）
+          {busy && live && (
+            <li className="space-y-3" aria-live="polite">
+              {live.steps.length > 0 && <Steps steps={live.steps} />}
+              {live.text ? (
+                <p className="whitespace-pre-wrap text-body leading-relaxed text-text">{live.text}</p>
+              ) : live.steps.length === 0 ? (
+                <p className="flex items-center gap-2 text-table text-text-muted" role="status"><Spinner />Agent 正在想…</p>
+              ) : null}
             </li>
           )}
           <div ref={endRef} />
@@ -201,6 +261,11 @@ export default function AgentPanel({ greeting, emptyState, role }: { greeting: s
 
       <div className={empty ? "" : "sticky bottom-0 bg-canvas pt-2 pb-4"}>
         {error && <Callout tone="error" className="mb-2">{error}</Callout>}
+        {summary && (
+          <Suspense fallback={null}>
+            <SummaryChips summary={summary} disabled={busy} onAsk={(prompt) => void send(prompt)} />
+          </Suspense>
+        )}
         <form
           onSubmit={(e) => { e.preventDefault(); void send(draft); }}
           className="rounded-card border border-border bg-canvas px-3 pt-2.5 pb-2 shadow-sm focus-within:border-rose focus-within:ring-2 focus-within:ring-rose-soft"
@@ -245,6 +310,58 @@ export default function AgentPanel({ greeting, emptyState, role }: { greeting: s
       </div>
     </div>
   );
+}
+
+/** 今日摘要：程式算好的數字，點了送出對應的指令給 Agent */
+function SummaryChips({ summary, disabled, onAsk }: { summary: Promise<SummaryChip[]>; disabled: boolean; onAsk: (prompt: string) => void }) {
+  const chips = use(summary);
+  if (chips.length === 0) return null;
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label="今日摘要">
+      <span className="text-caption text-text-faint">今天</span>
+      {chips.map((c) => (
+        <button
+          key={c.key}
+          type="button"
+          disabled={disabled}
+          onClick={() => onAsk(c.prompt)}
+          className="inline-flex h-6 items-center rounded-control border border-border bg-canvas px-2 text-caption tabular-nums text-text-muted hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-rose disabled:opacity-50"
+        >
+          {c.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Agent 這一輪做了哪些事：✓ 完成、⋯ 執行中、✕ 沒有完成 */
+function Steps({ steps }: { steps: StepView[] }) {
+  return (
+    <ul className="space-y-1 rounded-control border border-border bg-surface px-3 py-2 text-table text-text-muted" aria-label="Agent 的步驟">
+      {steps.map((s) => (
+        <li key={s.id} className="flex items-center gap-2">
+          {s.state === "running" ? <Spinner /> : s.state === "done" ? <IconCheck size={12} className="text-green-dot" /> : <IconClose size={12} className="text-red-dot" />}
+          <span className={s.state === "running" ? "text-text" : undefined}>{s.label}{s.state === "running" ? "…" : ""}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 還原的信件卡片：重新向伺服器讀目前狀態（權限也由伺服器再檢查） */
+function RestoredDraft({ draftId }: { draftId: string }) {
+  const [card, setCard] = useState<DraftCardData | null | "gone">(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/mail-drafts/card", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId }) })
+      .then(async (res) => (res.ok ? ((await res.json()).card as DraftCardData) : "gone" as const))
+      .catch(() => "gone" as const)
+      .then((c) => { if (alive) setCard(c); });
+    return () => { alive = false; };
+  }, [draftId]);
+  if (card === "gone") return null;
+  if (!card) return <li><Card className="flex items-center gap-2 px-4 py-3 text-table text-text-muted"><Spinner />讀取信件卡片…</Card></li>;
+  return <DraftCard draft={card} />;
 }
 
 // 首頁新使用者引導：活動紀錄、廠商名單空的時候，在輸入框下方顯示引導卡（M6）

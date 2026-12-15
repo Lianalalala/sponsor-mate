@@ -4,7 +4,7 @@ import AppSidebar from "@/components/app-sidebar";
 import { ROLE_LABEL } from "@/lib/members";
 import { getRequestUser } from "@/lib/request-user";
 import { taskBadge } from "@/lib/tasks/compute";
-import { getRequestTasks } from "@/lib/tasks/request";
+import { getRequestSetup, getRequestTasks } from "@/lib/tasks/request";
 
 // 登入後各頁共用的外框：左側邊欄＋右邊內容。
 // 這裡只讀登入者來「顯示」側邊欄；權限檢查在每一頁的 requireRole 做
@@ -22,6 +22,7 @@ async function Sidebar() {
       clubName={user.clubName ?? ""}
       userName={user.name || user.email}
       badgesLater={badgesLater}
+      setupLater={user.role === "pr_lead" ? getRequestSetup() : undefined}
     />
   );
 }

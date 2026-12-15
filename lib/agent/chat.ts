@@ -4,7 +4,7 @@
 // Agent 不能核准、不能寄信（逐封人工審核，D-002／D-034）：要寄的信一律附連結，讓公關長到邀約信頁自己按。
 // 可計算的事（額度、狀態）由程式算好交給 Agent，Agent 只負責整理成回答。
 
-import { generateText, isStepCount, jsonSchema, tool, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
+import { isStepCount, streamText, jsonSchema, tool, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
 import { sql } from "kysely";
 
 import { getDb } from "../db/index.ts";
@@ -18,6 +18,7 @@ import { previewVendor, previewVendorUpdate, type VendorPatch, type VendorPrevie
 import { listAssignments } from "../assignments/store.ts";
 import type { MemberRole } from "../members.ts";
 import { loadDraftCards, type DraftCardData } from "./cards.ts";
+import { doneLabel, progressLabel, runningLabel, type AgentEvent } from "./steps.ts";
 import { memberCanWorkOn, selectTools } from "./tool-policy.ts";
 import { listRoster } from "../members-page/roster.ts";
 import { assignmentTools, type AgentMember, type AssignmentCard } from "./assignment-tools.ts";
@@ -66,8 +67,13 @@ const SEND_LABEL = { sent: "已寄出", unknown: "寄送結果待確認", sendin
  * agentModel：判斷要用哪個工具、整理回答（首頁 Agent，預設 Sonnet）。
  * model：工具裡實際寫邀約信用的模型（維持 D-035 的預設，例如 Haiku）。
  */
-export async function runAgent(input: { actor: AgentActor; model: LanguageModel; agentModel: LanguageModel; turns: ChatTurn[] }): Promise<AgentReply> {
+export async function runAgent(input: {
+  actor: AgentActor; model: LanguageModel; agentModel: LanguageModel; turns: ChatTurn[];
+  /** M6 P1：串流給前端（文字逐字出現、工具步驟）；不給就只回傳最後結果 */
+  onEvent?: (event: AgentEvent) => void;
+}): Promise<AgentReply> {
   const { actor, model } = input;
+  const emit = input.onEvent ?? (() => {});
   const lead: Lead = { id: actor.id, email: actor.email, clubId: actor.clubId };
   const isLead = actor.role === "pr_lead";
   const db = getDb();
@@ -197,9 +203,11 @@ export async function runAgent(input: { actor: AgentActor; model: LanguageModel;
         required: ["eventId", "vendorIds"],
         additionalProperties: false,
       }),
-      execute: async ({ eventId, vendorIds }) => {
+      execute: async ({ eventId, vendorIds }, { toolCallId }) => {
         const results = [];
-        for (const vendorId of vendorIds.slice(0, MAX_DRAFTS_PER_CALL)) {
+        const targets = vendorIds.slice(0, MAX_DRAFTS_PER_CALL);
+        for (const [index, vendorId] of targets.entries()) {
+          if (targets.length > 1) emit({ type: "step", id: toolCallId, state: "running", label: progressLabel(index, targets.length) });
           if (!(await allowed(eventId, vendorId))) {
             results.push({ vendorId, result: "這家廠商在這個活動沒有分配給你，不能寫信；請找公關長分配" });
             continue;
@@ -298,7 +306,7 @@ export async function runAgent(input: { actor: AgentActor; model: LanguageModel;
   };
 
   const messages: ModelMessage[] = input.turns.slice(-MAX_TURNS).map((t) => ({ role: t.role, content: t.content.slice(0, MAX_CHARS) }));
-  const result = await generateText({
+  const result = streamText({
     model: input.agentModel,
     // M8：只把這個角色能用的工具交給模型（組員沒有分配、建立活動、新增／修改廠商）
     tools: selectTools(tools, actor.role) as ToolSet,
@@ -324,7 +332,28 @@ export async function runAgent(input: { actor: AgentActor; model: LanguageModel;
       "不要用任何 Markdown 語法（包括 **粗體**、# 標題、表格）；需要列點時用「・」開頭的短句。",
     ].join("\n"),
     messages,
+    onError: ({ error }) => console.error("agent: 串流失敗", error instanceof Error ? error.name : "unknown"),
   });
+
+  // 逐字把回答與工具步驟送給前端（步驟文字只有工具名稱與數字，不含資料內容）
+  let streamed = "";
+  for await (const part of result.stream) {
+    if (part.type === "text-delta") {
+      streamed += part.text;
+      emit({ type: "text", text: part.text });
+    } else if (part.type === "start-step" && streamed && !streamed.endsWith("\n")) {
+      streamed += "\n";
+      emit({ type: "text", text: "\n" });
+    } else if (part.type === "tool-call") {
+      emit({ type: "step", id: part.toolCallId, state: "running", label: runningLabel(part.toolName) });
+    } else if (part.type === "tool-result") {
+      emit({ type: "step", id: part.toolCallId, state: "done", label: doneLabel(part.toolName, part.output) });
+    } else if (part.type === "tool-error") {
+      emit({ type: "step", id: part.toolCallId, state: "error", label: `${runningLabel(part.toolName)}沒有完成` });
+    } else if (part.type === "error") {
+      throw part.error instanceof Error ? part.error : new Error("stream_error");
+    }
+  }
 
   // 卡片內容一律從 Neon 重新讀（不採用模型說的內容）
   if (cardIds.size > 0 && !eventNames) await events();
@@ -332,6 +361,6 @@ export async function runAgent(input: { actor: AgentActor; model: LanguageModel;
   const drafts = await loadDraftCards(db, { clubId: lead.clubId, role: actor.role, membersCanSend: Boolean(club?.members_can_send) }, cardIds,
     (eventId) => eventNames?.get(eventId) ?? eventId);
 
-  const text = result.text.replace(/\*\*(.+?)\*\*/gu, "$1").trim();
+  const text = streamed.replace(/\*\*(.+?)\*\*/gu, "$1").trim();
   return { text: text || "我沒有找到可以回答的內容，可以換個說法再問一次嗎？", links: [...links.values()], drafts, vendors: vendorCards, vendorUpdates: updateCards, createEvent: createEventCard, assignments: assignmentCards };
 }
