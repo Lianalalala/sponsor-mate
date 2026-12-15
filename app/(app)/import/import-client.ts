@@ -1,14 +1,13 @@
 // /import 在瀏覽器端呼叫 API 的小工具（D-041）。不含任何機密；AI、讀檔、寫入都在伺服器端。
 // 伺服器會用原文重算，這裡算的結果只用來顯示與分批。
 
+import { runBatches, splitBatches, type WashBatch } from "@/lib/import/batches";
 import { importProblem, type ImportProblem } from "@/lib/import/client-result";
 import type { DuplicateGroup } from "@/lib/import/classify";
 import type { ColumnProposal, SourceMap } from "@/lib/import/column-map";
 import type { GroupBlocker, GroupDecision, ImportSummary } from "@/lib/import/vendor-plan";
 import type { SourceRow, VendorCandidate } from "@/lib/import/vendor-row";
 
-/** 一批送去清洗的列數（API 上限 60） */
-export const RUN_BATCH = 50;
 /** 一次寫入的列數上限（伺服器和資料庫也會擋） */
 export const COMMIT_LIMIT = 500;
 
@@ -59,7 +58,10 @@ export const aiFieldsOf = (c: VendorCandidate): AiFields => ({
   contactMethod: c.contactMethod, contactInfo: c.contactInfo, contactPerson: c.contactPerson, otherChannels: c.otherChannels,
 });
 
-async function runOnce(map: SourceMap, rows: SourceRow[]): Promise<{ candidates: VendorCandidate[]; failedIds: string[] }> {
+export type WashChunkResult = { candidates: VendorCandidate[]; failedIds: string[] };
+
+/** 送一批去 /api/import/run 整理；失敗就丟錯（由 runBatches 決定要不要重試） */
+export async function runOnce(map: SourceMap, rows: SourceRow[]): Promise<WashChunkResult> {
   const response = await fetch("/api/import/run", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -79,8 +81,30 @@ export interface WashResult {
   failed: SourceRow[];
 }
 
+/** 把整理完的批次結果收成 candidates＋failed：失敗的批次整批算失敗，成功批次裡 AI 漏回的列也算失敗 */
+export function collectWash(
+  batches: readonly WashBatch<SourceRow>[],
+  results: readonly (WashChunkResult | null)[],
+  source?: number,
+): WashResult {
+  const candidates: VendorCandidate[] = [];
+  const failed: SourceRow[] = [];
+  for (const batch of batches) {
+    if (source !== undefined && batch.source !== source) continue;
+    const result = results[batch.index];
+    if (!result) {
+      failed.push(...batch.rows);
+      continue;
+    }
+    const missing = new Set(result.failedIds);
+    candidates.push(...result.candidates);
+    failed.push(...batch.rows.filter((row) => missing.has(row.id)));
+  }
+  return { candidates, failed };
+}
+
 /**
- * 第 3 步：一批一批清洗。某批失敗自動重試一次；再失敗，那批列記成整理失敗，其他批繼續。
+ * 補寫封存區用：一個來源一批一批整理（每批 50 列，失敗自動重試一次，見 lib/import/batches.ts）。
  * onProgress 收到這個來源已經處理完的列數。
  */
 export async function washInBatches(
@@ -88,28 +112,11 @@ export async function washInBatches(
   rows: SourceRow[],
   onProgress: (done: number) => void,
 ): Promise<WashResult> {
-  const candidates: VendorCandidate[] = [];
-  const failed: SourceRow[] = [];
-  for (let start = 0; start < rows.length; start += RUN_BATCH) {
-    const batch = rows.slice(start, start + RUN_BATCH);
-    let result: Awaited<ReturnType<typeof runOnce>> | null = null;
-    for (let attempt = 0; attempt < 2 && !result; attempt++) {
-      try {
-        result = await runOnce(map, batch);
-      } catch {
-        result = null;
-      }
-    }
-    if (!result) {
-      failed.push(...batch);
-    } else {
-      const missing = new Set(result.failedIds);
-      candidates.push(...result.candidates);
-      failed.push(...batch.filter((row) => missing.has(row.id)));
-    }
-    onProgress(start + batch.length);
-  }
-  return { candidates, failed };
+  const batches = splitBatches([{ rows }]);
+  const state = await runBatches(batches, (batch) => runOnce(map, batch.rows), {
+    onUpdate: (s) => onProgress(batches.reduce((n, b, i) => n + (s.statuses[i] === "done" || s.statuses[i] === "failed" ? b.rows.length : 0), 0)),
+  });
+  return collectWash(batches, state.results);
 }
 
 /** IMP-YYYYMMDD-HHMMSS；同一次匯入要好幾批時，每批往後加 1 秒，編號才不會重複 */

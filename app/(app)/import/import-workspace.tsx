@@ -6,9 +6,21 @@
 // 規則都在 lib/import/（純程式、有測試）；這裡只負責顯示、分批與呼叫 API。
 // 伺服器寫入前會用試算表最新內容重算，不相信這裡算的結果。
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 
-import { Button, Callout, Stepper } from "@/components/ui";
+import { Button, Callout, Spinner, Stepper } from "@/components/ui";
+import {
+  batchProgress,
+  emptyRunState,
+  estimateRemainingMs,
+  etaText,
+  runBatches,
+  splitBatches,
+  type BatchProgress,
+  type BatchRunState,
+  type WashBatch,
+} from "@/lib/import/batches";
 import { prepareSource } from "@/lib/import/classify";
 import type { ColumnTarget, SourceMap } from "@/lib/import/column-map";
 import type { GroupBlocker, GroupDecision, ImportSummary } from "@/lib/import/vendor-plan";
@@ -24,26 +36,42 @@ import {
   commitUpload,
   fetchPending,
   pendingTotal,
+  collectWash,
+  runOnce,
   uploadChunks,
   washInBatches,
+  type WashChunkResult,
   type AnalyzedSheet,
   type PendingGroup,
   type PendingState,
   type UploadSource,
 } from "./import-client";
 import MappingStep from "./mapping-step";
-import { ResultView, WaitView, WritingView, type ResultNumbers, type WaitPhase } from "./progress-views";
+import { ResultView, WaitView, WashFailedView, WritingView, type ResultNumbers, type WaitPhase } from "./progress-views";
 import { muted } from "./ui";
 
 type View =
   | { kind: "pick"; busy: string | null }
   | { kind: "mapping"; sheets: AnalyzedSheet[]; index: number; maps: SourceMap[] }
-  | { kind: "wait"; title: string; firstStep: "讀取檔案" | "讀取暫存資料"; phase: WaitPhase; done: number; total: number }
+  | { kind: "wait"; title: string; firstStep: "讀取檔案" | "讀取暫存資料"; phase: WaitPhase; progress: WaitProgress; eta: string | null; write: WriteProgress | null }
+  | { kind: "washFailed"; failed: { index: number; first: number; last: number; source: string }[]; doneRows: number }
   | { kind: "dupIntro"; groups: PendingGroup[]; written: number | null }
   | { kind: "dup"; groups: PendingGroup[]; blockers: GroupBlocker[] }
   | { kind: "writing" }
   | { kind: "result"; numbers: ResultNumbers; label: string }
   | { kind: "problem"; message: string; review: boolean };
+
+type WaitProgress = Pick<BatchProgress, "doneRows" | "totalRows" | "doneBatches" | "totalBatches">;
+type WriteProgress = { done: number; total: number; chunks: number };
+
+/** 上傳後的整理狀態：留著才能「只重試失敗的批次」，已完成的不重做 */
+interface UploadWash {
+  title: string;
+  sheets: AnalyzedSheet[];
+  prepared: { map: SourceMap; rows: SourceRow[]; exactDuplicates: number }[];
+  batches: WashBatch<SourceRow>[];
+  state: BatchRunState<WashChunkResult>;
+}
 
 /** 這次流程（上傳一次，或從封存區補寫一次）累積的結果 */
 interface Flow {
@@ -69,7 +97,7 @@ function stepOf(view: View): number {
   switch (view.kind) {
     case "pick": return 0;
     case "mapping": return 1;
-    case "wait": case "writing": return 2;
+    case "wait": case "writing": case "washFailed": return 2;
     case "dupIntro": case "dup": return 3;
     case "result": return 4;
     default: return 0;
@@ -97,7 +125,9 @@ function PendingBanner({ pending, onHandle }: { pending: PendingState; onHandle:
   );
 }
 
-export default function ImportWorkspace() {
+export default function ImportWorkspace({ blocked = false }: { blocked?: boolean }) {
+  const router = useRouter();
+  const [skip, setSkip] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [view, setView] = useState<View>({ kind: "pick", busy: null });
   const [pending, setPending] = useState<PendingState | null>(null);
   const [pendingError, setPendingError] = useState<string | null>(null);
@@ -132,7 +162,7 @@ export default function ImportWorkspace() {
   }, [pendingVersion]);
 
   // 清洗、寫入途中離開會中斷
-  const working = view.kind === "wait" || view.kind === "writing";
+  const working = view.kind === "wait" || view.kind === "writing" || view.kind === "washFailed";
   useEffect(() => {
     if (!working) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -216,34 +246,89 @@ export default function ImportWorkspace() {
     }
   }
 
-  // ---------- 上傳：清洗 → 寫入 ----------
+  // ---------- 上傳：整理（每批 50 列，失敗自動重試一次）→ 寫入 ----------
+  const upload = useRef<UploadWash | null>(null);
+
+  function showWait(current: UploadWash, phase: WaitPhase, write: WriteProgress | null = null) {
+    const progress = batchProgress(current.batches, current.state.statuses);
+    setView({
+      kind: "wait",
+      title: current.title,
+      firstStep: "讀取檔案",
+      phase,
+      progress,
+      eta: phase === "wash" ? etaText(estimateRemainingMs(current.state)) : null,
+      write,
+    });
+  }
+
   async function runUpload(sheets: AnalyzedSheet[], maps: SourceMap[]) {
     const prepared = sheets.map((sheet, i) => ({ map: maps[i], ...prepareSource(sheet.source, sheet.keys, sheet.rows, sheet.firstRowNumber) }));
     const rowsTotal = prepared.reduce((n, p) => n + p.rows.length, 0);
     const exactDuplicates = prepared.reduce((n, p) => n + p.exactDuplicates, 0);
-    const title = `正在整理 ${rowsTotal + exactDuplicates} 列舊資料`;
+    const batches = splitBatches(prepared);
+    upload.current = {
+      title: `正在整理 ${rowsTotal + exactDuplicates} 列舊資料`,
+      sheets,
+      prepared,
+      batches,
+      state: emptyRunState(batches),
+    };
     flow.current = { mode: "upload", batchIds: [], totalRows: rowsTotal + exactDuplicates, exactDuplicates, summaries: [] };
-    const wait = (phase: WaitPhase, done: number) =>
-      setView({ kind: "wait", title, firstStep: "讀取檔案", phase, done, total: rowsTotal });
-    wait("wash", 0);
+    await washUpload();
+  }
+
+  /** 跑還沒成功的批次（第一次＝全部；之後＝只有失敗的） */
+  async function washUpload() {
+    const current = upload.current!;
+    showWait(current, "wash");
+    current.state = await runBatches(current.batches, (batch) => runOnce(current.prepared[batch.source].map, batch.rows), {
+      state: current.state,
+      onUpdate: (state) => {
+        current.state = state;
+        showWait(current, "wash");
+      },
+    });
+    const progress = batchProgress(current.batches, current.state.statuses);
+    if (progress.failed.length > 0) {
+      setView({
+        kind: "washFailed",
+        failed: progress.failed.map((index) => {
+          const batch = current.batches[index];
+          return { index, first: batch.first, last: batch.last, source: current.prepared[batch.source].map.source };
+        }),
+        doneRows: progress.doneRows,
+      });
+      return;
+    }
+    await writeUpload();
+  }
+
+  /** 寫入：沒整理好的列寫進舊資料封存區「整理失敗」 */
+  async function writeUpload() {
+    const current = upload.current!;
+    const record = flow.current!;
     try {
-      const sources: UploadSource[] = [];
-      let before = 0;
-      for (const p of prepared) {
-        const washed = await washInBatches(p.map, p.rows, (done) => wait("wash", before + done));
-        before += p.rows.length;
-        sources.push({ map: p.map, candidates: washed.candidates, failed: washed.failed, exactDuplicates: p.exactDuplicates });
-      }
-      wait("group", rowsTotal);
+      showWait(current, "group");
+      const sources: UploadSource[] = current.prepared.map((p, i) => ({
+        map: p.map,
+        ...collectWash(current.batches, current.state.results, i),
+        exactDuplicates: p.exactDuplicates,
+      }));
       const base = Math.max(Date.now(), lastId.current + 1000);
       const chunks = uploadChunks(sources, new Date(base));
       lastId.current = base + Math.max(chunks.length - 1, 0) * 1000;
-      wait("write", rowsTotal);
+      const total = chunks.reduce((n, c) => n + c.rows.length + c.failed.length, 0);
+      let done = 0;
+      showWait(current, "write", { done, total, chunks: chunks.length });
       for (const chunk of chunks) {
         const summary = await commitUpload(chunk);
-        flow.current.batchIds.push(chunk.batchId);
-        flow.current.summaries.push(summary);
+        record.batchIds.push(chunk.batchId);
+        record.summaries.push(summary);
+        done += chunk.rows.length + chunk.failed.length;
+        showWait(current, "write", { done, total, chunks: chunks.length });
       }
+      showWait(current, "verify");
       if (chunks.length === 0) return finish();
       await openDuplicates(true);
     } catch (error) {
@@ -263,7 +348,10 @@ export default function ImportWorkspace() {
       if (work > 0) {
         const title = `正在整理 ${work} 列暫存資料`;
         const wait = (phase: WaitPhase, done: number) =>
-          setView({ kind: "wait", title, firstStep: "讀取暫存資料", phase, done, total: work });
+          setView({
+            kind: "wait", title, firstStep: "讀取暫存資料", phase, eta: null, write: null,
+            progress: { doneRows: done, totalRows: work, doneBatches: Math.floor(done / 50), totalBatches: Math.ceil(work / 50) },
+          });
         wait("wash", 0);
         const bySource = new Map<string, { map: SourceMap; rows: SourceRow[] }>();
         for (const row of rewashable) {
@@ -289,6 +377,19 @@ export default function ImportWorkspace() {
       await openDuplicates(false);
     } catch (error) {
       fail(error);
+    }
+  }
+
+  // ---------- 略過：記下這個社團已略過匯入，回首頁 ----------
+  async function skipImport() {
+    setSkip({ busy: true, error: null });
+    try {
+      const response = await fetch("/api/import/skip", { method: "POST" });
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      if (!response.ok || body?.ok !== true) throw new Error(body?.message || "暫時記不下來，請稍後再試一次。");
+      router.push("/dashboard");
+    } catch (error) {
+      setSkip({ busy: false, error: error instanceof Error ? error.message : "暫時記不下來，請稍後再試一次。" });
     }
   }
 
@@ -332,6 +433,7 @@ export default function ImportWorkspace() {
 
   const reset = () => {
     flow.current = null;
+    upload.current = null;
     setView({ kind: "pick", busy: null });
     loadPending();
   };
@@ -341,14 +443,14 @@ export default function ImportWorkspace() {
       <Stepper steps={STEPS} current={stepOf(view)} />
       {view.kind === "pick" && (
         <>
-          {pending && !view.busy && <PendingBanner pending={pending} onHandle={() => void runArchive()} />}
+          {pending && !view.busy && !blocked && <PendingBanner pending={pending} onHandle={() => void runArchive()} />}
           {pendingError && <p className={`mt-4 text-table ${muted}`}>{pendingError}</p>}
           <p className={`mt-4 text-table ${muted}`}>
             只要確認廠商名稱、聯絡方式、備註各在舊表的哪一欄；有疑似重複的廠商時，再決定要不要合併。其他整理好的資料會直接寫進廠商名單，
             其他欄和整理不了的列會留在舊資料封存區。檔案只在處理當下讀進伺服器的記憶體，不會存在伺服器上。
           </p>
-          {view.busy ? (
-            <p role="status" className="mt-6 text-body font-medium text-text">{view.busy}</p>
+          {blocked ? null : view.busy ? (
+            <p role="status" className="mt-6 flex items-center gap-2 text-body font-medium text-text"><Spinner />{view.busy}</p>
           ) : (
             <div className="relative mt-6 rounded-card border border-dashed border-border-strong bg-surface hover:border-rose has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rose">
               <input
@@ -361,8 +463,15 @@ export default function ImportWorkspace() {
               />
               <div className="px-6 py-16 text-center">
                 <p className="text-title font-medium text-text">把舊的招商名單拖到這裡，或點一下選擇檔案</p>
-                <p className={`mt-2 text-table ${muted}`}>支援 .xlsx 和 .csv，可以一次選好幾個檔案；每個檔案上限 4 MB</p>
+                <p className={`mt-2 text-table ${muted}`}>支援 .xlsx 和 .csv，可以一次選好幾個檔案、好幾個分頁；每個檔案上限 4 MB</p>
               </div>
+            </div>
+          )}
+          {!blocked && !view.busy && (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <Button variant="ghost" loading={skip.busy} onClick={() => void skipImport()}>沒有舊資料，略過</Button>
+              <span className="text-caption text-text-faint">之後想匯入，隨時可以從側邊欄「匯入舊資料」回來。</span>
+              {skip.error && <p role="alert" className="w-full text-table text-red-fg">{skip.error}</p>}
             </div>
           )}
         </>
@@ -381,6 +490,14 @@ export default function ImportWorkspace() {
 
       {view.kind === "wait" && <WaitView {...view} />}
       {view.kind === "writing" && <WritingView text="處理中…" />}
+      {view.kind === "washFailed" && (
+        <WashFailedView
+          failed={view.failed}
+          doneRows={view.doneRows}
+          onRetry={() => void washUpload()}
+          onContinue={() => void writeUpload()}
+        />
+      )}
 
       {view.kind === "dupIntro" && (
         <DuplicateIntro
