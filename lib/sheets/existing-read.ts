@@ -36,6 +36,8 @@ export interface VendorDetails {
   industry: string;
   contactNote: string;
   notes: string;
+  /** 「資料來源」欄，例如「Excel 匯入｜IMP-…」；「補寫剩下的」用來找某一批已寫入的廠商 */
+  dataSource: string;
 }
 
 type SheetKey = "vendors" | "events" | "records";
@@ -121,6 +123,7 @@ export function parseExistingSheets(tables: Record<SheetKey, SheetCell[][]>): Ex
     industry: cells.產業類別,
     contactNote: cells.聯絡備註,
     notes: cells.備註,
+    dataSource: cells.資料來源,
   }]));
   return { vendors, events, records, vendorRows, vendorDetails };
 }

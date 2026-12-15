@@ -6,8 +6,8 @@
 // 規則都在 lib/import/（純程式、有測試）；這裡只負責顯示、分批與呼叫 API。
 // 伺服器寫入前會用試算表最新內容重算，不相信這裡算的結果。
 
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, useTransition, type ChangeEvent } from "react";
 
 import { Button, Callout, Spinner, Stepper } from "@/components/ui";
 import {
@@ -59,7 +59,7 @@ type View =
   | { kind: "dup"; groups: PendingGroup[]; blockers: GroupBlocker[] }
   | { kind: "writing" }
   | { kind: "result"; numbers: ResultNumbers; label: string }
-  | { kind: "problem"; message: string; review: boolean };
+  | { kind: "problem"; message: string; tone: "error" | "warning" };
 
 type WaitProgress = Pick<BatchProgress, "doneRows" | "totalRows" | "doneBatches" | "totalBatches">;
 type WriteProgress = { done: number; total: number; chunks: number };
@@ -127,6 +127,10 @@ function PendingBanner({ pending, onHandle }: { pending: PendingState; onHandle:
 
 export default function ImportWorkspace({ blocked = false }: { blocked?: boolean }) {
   const router = useRouter();
+  const [navigating, startTransition] = useTransition();
+  // 「補寫剩下的」：核對後回到這裡，上傳同一份檔案時帶著中斷的批次編號（伺服器會再確認）
+  const resumeParam = useSearchParams().get("resume");
+  const resumeOf = resumeParam && /^IMP-[0-9]{8}-[0-9]{6}$/.test(resumeParam) ? resumeParam : null;
   const [skip, setSkip] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [view, setView] = useState<View>({ kind: "pick", busy: null });
   const [pending, setPending] = useState<PendingState | null>(null);
@@ -175,10 +179,13 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
   }, [working]);
 
   function fail(error: unknown) {
-    if (error instanceof ApiError && error.problem?.kind === "needs_review") {
-      setView({ kind: "problem", message: error.problem.message, review: true });
+    const problem = error instanceof ApiError ? error.problem : null;
+    if (problem && problem.kind !== "error") {
+      setView({ kind: "problem", message: problem.message, tone: "warning" });
+      // 待核對：重新讀頁面，上方就會出現「核對這一批」的狀態卡（頁面不會鎖死）
+      if (problem.kind === "needs_review") startTransition(() => router.refresh());
     } else {
-      setView({ kind: "problem", message: error instanceof Error ? error.message : "處理時發生錯誤，請再試一次。", review: false });
+      setView({ kind: "problem", message: error instanceof Error ? error.message : "處理時發生錯誤，請再試一次。", tone: "error" });
     }
   }
 
@@ -316,7 +323,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
         exactDuplicates: p.exactDuplicates,
       }));
       const base = Math.max(Date.now(), lastId.current + 1000);
-      const chunks = uploadChunks(sources, new Date(base));
+      const chunks = uploadChunks(sources, new Date(base)).map((chunk) => (resumeOf ? { ...chunk, resumeOf } : chunk));
       lastId.current = base + Math.max(chunks.length - 1, 0) * 1000;
       const total = chunks.reduce((n, c) => n + c.rows.length + c.failed.length, 0);
       let done = 0;
@@ -387,7 +394,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
       const response = await fetch("/api/import/skip", { method: "POST" });
       const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
       if (!response.ok || body?.ok !== true) throw new Error(body?.message || "暫時記不下來，請稍後再試一次。");
-      router.push("/dashboard");
+      startTransition(() => router.push("/dashboard"));
     } catch (error) {
       setSkip({ busy: false, error: error instanceof Error ? error.message : "暫時記不下來，請稍後再試一次。" });
     }
@@ -411,7 +418,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
         }
       }
       if (sheets.length === 0) {
-        setView({ kind: "problem", message: "檔案裡沒有資料列，請確認後換一個檔案。", review: false });
+        setView({ kind: "problem", message: "檔案裡沒有資料列，請確認後換一個檔案。", tone: "error" });
         return;
       }
       setView({ kind: "mapping", sheets, index: 0, maps: [] });
@@ -449,7 +456,14 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
             只要確認廠商名稱、聯絡方式、備註各在舊表的哪一欄；有疑似重複的廠商時，再決定要不要合併。其他整理好的資料會直接寫進廠商名單，
             其他欄和整理不了的列會留在舊資料封存區。檔案只在處理當下讀進伺服器的記憶體，不會存在伺服器上。
           </p>
-          {blocked ? null : view.busy ? (
+          {resumeOf && !blocked && !view.busy && (
+            <Callout tone="info" className="mt-4" title="補寫剩下的">
+              <p>請重新選擇同一份檔案。上一批已經寫進去的同名廠商不會重複寫，只會補上還沒寫進去的。</p>
+            </Callout>
+          )}
+          {blocked ? (
+            <p className={`mt-6 text-table ${muted}`}>先處理上方這一批，核對完就可以繼續匯入。你仍然可以在「紀錄」分頁查看之前的匯入。</p>
+          ) : view.busy ? (
             <p role="status" className="mt-6 flex items-center gap-2 text-body font-medium text-text"><Spinner />{view.busy}</p>
           ) : (
             <div className="relative mt-6 rounded-card border border-dashed border-border-strong bg-surface hover:border-rose has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rose">
@@ -469,7 +483,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
           )}
           {!blocked && !view.busy && (
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Button variant="ghost" loading={skip.busy} onClick={() => void skipImport()}>沒有舊資料，略過</Button>
+              <Button variant="ghost" loading={skip.busy || navigating} onClick={() => void skipImport()}>沒有舊資料，略過</Button>
               <span className="text-caption text-text-faint">之後想匯入，隨時可以從側邊欄「匯入舊資料」回來。</span>
               {skip.error && <p role="alert" className="w-full text-table text-red-fg">{skip.error}</p>}
             </div>
@@ -526,7 +540,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
       )}
 
       {view.kind === "problem" && (
-        <Callout tone="error" className="mt-5" action={!view.review ? <Button size="sm" onClick={reset}>回到開頭</Button> : undefined}>
+        <Callout tone={view.tone} className="mt-5" action={<Button size="sm" onClick={reset}>回到開頭</Button>}>
           <p>{view.message}</p>
         </Callout>
       )}

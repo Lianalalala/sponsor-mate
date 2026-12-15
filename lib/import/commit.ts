@@ -26,6 +26,9 @@ import { STAGING_COLUMNS } from "../washing/staging.ts";
 import { VENDOR_COLUMNS, type SheetRow, type VendorColumn } from "../washing/write-plan.ts";
 import type { BatchStore } from "./batch-store.ts";
 import { MERGE_FIELDS, type ImportExistingVendor } from "./classify.ts";
+import { vendorNameKey } from "../washing/duplicates.ts";
+import { importSourceLabel } from "../washing/write-plan.ts";
+import { SCHEMA_OUTDATED_MESSAGE } from "./schema-check.ts";
 import { isValidSourceMap, type SourceMap } from "./column-map.ts";
 import { resultCountsOf, sourceNameOf } from "./history.ts";
 import { mapFor, readPending, type PendingData } from "./pending.ts";
@@ -58,12 +61,15 @@ export interface CommitDeps {
     { status: "ok"; client: ImportWriteClient; spreadsheetId: string } | { status: "no_spreadsheet" | "not_configured" }
   >;
   createStore(userId: string, clubId: string): BatchStore;
+  /** 缺少的資料庫欄位（lib/import/schema-check.ts）；缺了就在保留批次前擋下 */
+  checkSchema(): Promise<string[]>;
   now(): Date;
 }
 
 export type CommitErrorCode =
   | "bad_request" | "not_signed_in" | "forbidden" | "not_configured" | "no_spreadsheet"
-  | "sheet_unreadable" | "changed" | "blocked" | "mismatch" | "nothing" | "already_done" | "busy" | "needs_review";
+  | "sheet_unreadable" | "changed" | "blocked" | "mismatch" | "nothing" | "already_done" | "busy" | "needs_review"
+  | "schema_outdated" | "reserve_failed";
 
 const json = (body: unknown, status: number) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -71,7 +77,7 @@ const fail = (status: number, code: CommitErrorCode, message: string, extra: Rec
   json({ ok: false, code, message, ...extra }, status);
 
 const NEEDS_REVIEW_MESSAGE =
-  "寫入社團資料庫時中斷，可能只寫進一部分。系統已暫停這個社團的匯入，請不要手動修改試算表，並聯絡專案開發者核對。";
+  "寫入社團資料庫時中斷了，資料可能只寫進一部分。系統先暫停匯入，避免同一份資料寫兩次。請按頁面上方的「核對這一批」，系統會重新讀社團資料庫，告訴你實際寫進去多少、下一步可以怎麼做。";
 
 function isSameOrigin(request: Request, baseUrl: string): boolean {
   const origin = request.headers.get("origin");
@@ -96,6 +102,8 @@ interface UploadInput {
   rows: { row: SourceRow; ai: AiFields }[];
   failed: SourceRow[];
   exactDuplicates: number;
+  /** 「補寫剩下的」：中斷的那一批（已用 verified_partial_resume 解除）；這批已寫入的同名廠商不重複寫 */
+  resumeOf: string | null;
 }
 
 interface StagingInput {
@@ -171,6 +179,8 @@ export function parseCommitInput(body: unknown): UploadInput | StagingInput | nu
     if (sources.size !== body.sources.length) return null;
     if (!Array.isArray(body.rows) || !Array.isArray(body.failed)) return null;
     if (!Number.isSafeInteger(body.exactDuplicates) || (body.exactDuplicates as number) < 0 || (body.exactDuplicates as number) > 100000) return null;
+    if (body.resumeOf !== undefined && body.resumeOf !== null && !(typeof body.resumeOf === "string" && BATCH_ID.test(body.resumeOf))) return null;
+    if (body.resumeOf === body.batchId) return null;
     const total = body.rows.length + body.failed.length;
     if (total === 0 || total > MAX_IMPORT_ROWS) return null;
     const ids = new Set<string>();
@@ -198,6 +208,7 @@ export function parseCommitInput(body: unknown): UploadInput | StagingInput | nu
       rows: rows.map(({ row, ai }) => ({ row: scoped(row), ai })),
       failed: failed.map(scoped),
       exactDuplicates: body.exactDuplicates as number,
+      resumeOf: typeof body.resumeOf === "string" ? body.resumeOf : null,
     };
   }
   if (body.mode === "staging") {
@@ -261,7 +272,7 @@ function asExisting(row: SheetRow<VendorColumn>): ImportExistingVendor {
 }
 
 type Built =
-  | { status: "ok"; plan: ImportPlan; summary: ImportSummary; rowCount: number }
+  | { status: "ok"; plan: ImportPlan; summary: ImportSummary; rowCount: number; skippedExisting?: number }
   | { status: "blocked"; blockers: GroupBlocker[] }
   | { status: "changed" }
   | { status: "nothing" };
@@ -279,9 +290,24 @@ export function buildCommitPlan(input: UploadInput | StagingInput, context: Buil
 
   if (input.mode === "upload") {
     const targetsOf = new Map(input.sources.map((map) => [map.source, Object.fromEntries(map.keys.map((key, i) => [key, map.targets[i]]))]));
-    const candidates = input.rows.map(({ row, ai }) => rewashWithAi(row, targetsOf.get(row.source)!, ai));
-    const { plan, summary } = planImport({ candidates, failed: input.failed, existing, exactDuplicates: input.exactDuplicates, batch });
-    return { status: "ok", plan, summary, rowCount: candidates.length + input.failed.length };
+    let candidates = input.rows.map(({ row, ai }) => rewashWithAi(row, targetsOf.get(row.source)!, ai));
+    // 補寫剩下的：中斷那批已經新增的廠商（資料來源＝那一批）不再寫；算進「自動去除的列」，驗算才對得上
+    let skippedExisting = 0;
+    if (input.resumeOf) {
+      const label = importSourceLabel(input.resumeOf);
+      const written = new Set(context.existing.vendors
+        .filter((vendor) => context.existing.vendorDetails[vendor.id]?.dataSource === label)
+        .map((vendor) => vendorNameKey(vendor.name)));
+      const kept = candidates.filter((c) => !(c.vendorName && written.has(vendorNameKey(c.vendorName))));
+      skippedExisting = candidates.length - kept.length;
+      candidates = kept;
+    }
+    const rowCount = candidates.length + input.failed.length;
+    if (rowCount === 0) return { status: "nothing" };
+    const { plan, summary } = planImport({
+      candidates, failed: input.failed, existing, exactDuplicates: input.exactDuplicates + skippedExisting, batch,
+    });
+    return { status: "ok", plan, summary, rowCount, skippedExisting };
   }
 
   const pending = context.pending!;
@@ -390,6 +416,9 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   if (user.role !== "pr_lead" || !user.clubId) return fail(403, "forbidden", "只有公關長可以匯入舊資料。");
   const clubUser = { ...user, clubId: user.clubId };
 
+  // 資料庫還沒更新（缺 migration）：在讀表、保留批次之前就擋下（12/16 卡住的根本原因）
+  if ((await deps.checkSchema()).length > 0) return fail(503, "schema_outdated", SCHEMA_OUTDATED_MESSAGE);
+
   let input: UploadInput | StagingInput | null = null;
   try {
     input = parseCommitInput(await request.json());
@@ -407,6 +436,10 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   const { spreadsheetId } = sheet;
   let client = sheet.client;
   const store = deps.createStore(user.id, clubUser.clubId);
+
+  if (input.mode === "upload" && input.resumeOf && !(await store.isResumable(input.resumeOf))) {
+    return fail(409, "changed", "要補寫的那一批找不到或還沒核對，這批還沒有寫入。請重新整理頁面，按「核對這一批」。");
+  }
 
   // 2. 用試算表的最新內容重算
   let state;
@@ -434,22 +467,28 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   let ranges = updateRanges(built.plan, state.existing.vendorRows, state.pending?.rowOf ?? {});
   if (!ranges) return fail(409, "changed", "社團資料庫剛剛有變動，這批還沒有寫入，請重新整理頁面再試。");
 
-  // 4. 登記這一批
-  const reservation = await store.reserve({
-    batchId: input.batchId,
-    spreadsheetId,
-    rowCount: built.rowCount,
-    kind: input.mode,
-    ...(input.mode === "upload" ? { columnMapping: input.sources, sourceName: sourceNameOf(input.sources) } : {}),
-  });
+  // 4. 登記這一批。保留失敗（例如資料庫連不上、欄位不對）時交易整個取消，什麼都沒保留、也還沒寫表
+  let reservation;
+  try {
+    reservation = await store.reserve({
+      batchId: input.batchId,
+      spreadsheetId,
+      rowCount: built.rowCount,
+      kind: input.mode,
+      ...(input.mode === "upload" ? { columnMapping: input.sources, sourceName: sourceNameOf(input.sources) } : {}),
+    });
+  } catch {
+    console.error("import commit: 保留批次失敗，未寫入");
+    return fail(503, "reserve_failed", "系統暫時記不下這批匯入，這批還沒有寫入社團資料庫。請稍後再試；一直出現請聯絡專案開發者。");
+  }
   if (reservation.status === "already_done") return fail(409, "already_done", "這批資料已經寫入過了，不會重複寫入。");
   if (reservation.status === "sheet_changed") {
     return fail(409, "changed", "社團資料庫剛剛被換過，這批還沒有寫入，請重新整理頁面。");
   }
   if (reservation.status === "busy") {
     return reservation.batchStatus === "in_progress"
-      ? fail(409, "busy", "有另一批資料正在寫入，請等它完成後重新整理頁面。")
-      : fail(409, "needs_review", "上一批匯入還在等開發者核對，核對完成前不能再匯入，請聯絡專案開發者。");
+      ? fail(409, "busy", "有另一批資料正在寫入，這批還沒有寫入。請等它完成後重新整理頁面。")
+      : fail(409, "needs_review", "上一批匯入中斷了，還沒核對，這批還沒有寫入。請重新整理頁面，按上方的「核對這一批」。");
   }
   const batchRowId = reservation.id;
 
@@ -457,7 +496,7 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     // 沒有安全取消契約：不能釋放保留。即使待核對保存失敗，in_progress 仍阻擋後續匯入。
     try { await store.markNeedsReview(batchRowId, reason); }
     catch { console.error("import commit: 寫入前核對狀態未保存"); }
-    return fail(409, "needs_review", "批次保留後的資料或權限無法確認，這批尚未寫入。請勿重送，請聯絡專案開發者核對保留批次。");
+    return fail(409, "needs_review", "開始寫入前發現資料或權限有變動，這批還沒有寫入社團資料庫。請重新整理頁面，按上方的「核對這一批」確認後就可以重新匯入。");
   }
 
   // 5. 保留前的讀取可能早於另一批已完成的寫入；不能沿用舊 ID、列號或計畫。
@@ -537,5 +576,5 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
     return stop("complete_unrecorded");
   }
 
-  return json({ ok: true, summary: built.summary }, 200);
+  return json({ ok: true, summary: built.summary, ...(built.skippedExisting ? { skippedExisting: built.skippedExisting } : {}) }, 200);
 }

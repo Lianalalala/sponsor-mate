@@ -164,6 +164,8 @@ export interface UploadChunk {
   rows: { id: string; rowNumber: number; source: string; raw: Record<string, string>; ai: AiFields }[];
   failed: { id: string; rowNumber: number; source: string; raw: Record<string, string> }[];
   exactDuplicates: number;
+  /** 「補寫剩下的」：中斷的那一批 */
+  resumeOf?: string;
 }
 
 /** 上傳模式寫入：超過 500 列就分成幾批，每批一個批次編號（同一批重送不會寫兩次） */

@@ -63,8 +63,21 @@ try {
     });
     const pending = (await migrator.getMigrations()).filter((m) => !m.executedAt);
 
+    // 資料庫跑過、但這份程式沒有的 migration（例如別的分支跑的）：Kysely 會拒絕執行，先說清楚（12/16 Neon dev 遇到）
+    const executed = await db.selectFrom("kysely_migration" as never).select("name" as never).execute()
+      .then((rows) => (rows as { name: string }[]).map((row) => row.name), () => [] as string[]);
+    const unknown = executed.filter((name) => !(name in migrations));
+    if (unknown.length > 0) {
+      console.error("資料庫跑過下面這些 migration，但目前這個分支的 lib/db/migrations.ts 沒有：");
+      for (const name of unknown) console.error(`- ${name}`);
+      console.error("可能是在別的分支跑過。請先把那個分支的 migration 合併進來（或跟團隊確認怎麼處理），這次不執行。");
+      process.exitCode = 1;
+    }
+
     console.log("我們自己的表：");
-    if (pending.length === 0) {
+    if (process.exitCode) {
+      // 上面已說明原因，不列出、不執行
+    } else if (pending.length === 0) {
       console.log("- 已是最新，不用改");
     } else {
       for (const m of pending) {

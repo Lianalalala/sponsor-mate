@@ -65,6 +65,8 @@ export interface ImportHistoryRecord {
   sourceName: string | null;
   resultCounts: unknown;
   requesterName: string | null;
+  /** 核對後解除的固定代碼（lib/import/batch-store.ts 的 RESOLUTION_NOTES）；舊批次可能是其他文字 */
+  resolutionNote?: string | null;
 }
 
 export type HistoryStatus = "import_done" | "import_review" | "import_released" | "import_running";
@@ -109,27 +111,34 @@ export function historyRowOf(record: ImportHistoryRecord): ImportHistoryRow {
     rows: String(record.rowCount),
     created: counts ? String(counts.vendorsCreated) : DASH,
     archived: counts ? String(counts.archivedRows) : DASH,
-    status: STATUS_OF[record.status],
+    // 核對後確認全部寫進去了：資料庫是「解除」，畫面顯示完成
+    status: record.status === "released" && record.resolutionNote === "verified_all_written" ? "import_done" : STATUS_OF[record.status],
   };
 }
 
 export interface ActiveBatch {
+  batchId: string;
+  kind: ImportBatchKind;
   status: "in_progress" | "needs_review";
+  rowCount: number;
   createdAt: Date;
 }
 
-/** 重新整理或回到 /import 時：有寫入中／待核對的批次就提醒，不能讓人以為沒事又重送（規則同 BatchStore） */
-export function activeNoticeOf(active: ActiveBatch | null): { title: string; body: string } | null {
+/**
+ * 重新整理或回到 /import 時，狀態卡的標題與說明（GOAL-FIX F1）：用一般人看得懂的話說發生什麼事、資料在哪、下一步。
+ * 頁面不會鎖死：狀態卡上有「核對這一批」，下面照樣可以看紀錄。
+ */
+export function activeNoticeOf(active: Pick<ActiveBatch, "status" | "createdAt" | "rowCount"> | null): { title: string; body: string } | null {
   if (!active) return null;
   if (active.status === "in_progress") {
     return {
-      title: `有一批匯入正在寫入中（${formatTime(active.createdAt)} 開始）`,
-      body: "請等它完成後重新整理這一頁。在那之前不能再匯入，也請不要重新上傳同一份檔案。超過 10 分鐘還沒完成，請聯絡專案開發者核對。",
+      title: `有一批匯入還在寫入（${formatTime(active.createdAt)} 開始，${active.rowCount} 列）`,
+      body: "通常 1 分鐘內會完成，完成後重新整理這一頁就好，請不要重新上傳同一份檔案。如果超過 10 分鐘還沒完成，可以按「核對這一批」，系統會重新讀社團資料庫，看實際寫進去多少。",
     };
   }
   return {
-    title: "上一批匯入需要核對",
-    body: "資料可能還沒寫入或只寫入一部分。核對完成前不能再匯入，請不要重新上傳同一份檔案，並聯絡專案開發者核對。",
+    title: `上一批匯入中斷了（${formatTime(active.createdAt)}，${active.rowCount} 列）`,
+    body: "資料可能只寫進一部分，也可能還沒寫進去，系統先暫停匯入，避免同一份資料寫兩次。按「核對這一批」，系統會重新讀社團資料庫，告訴你實際寫進去多少、下一步可以怎麼做。",
   };
 }
 
@@ -148,6 +157,7 @@ export async function listImportHistory(db: Kysely<Database>, clubId: string): P
       "import_batch.created_at",
       "import_batch.source_name",
       "import_batch.result_counts",
+      "import_batch.resolution_note",
       "user_profile.display_name",
     ])
     .where("import_batch.club_id", "=", clubId)
@@ -164,6 +174,7 @@ export async function listImportHistory(db: Kysely<Database>, clubId: string): P
       sourceName: row.source_name,
       resultCounts: row.result_counts,
       requesterName: row.display_name,
+      resolutionNote: row.resolution_note,
     }),
   );
 }
@@ -172,9 +183,11 @@ export async function listImportHistory(db: Kysely<Database>, clubId: string): P
 export async function activeImportBatch(db: Kysely<Database>, clubId: string): Promise<ActiveBatch | null> {
   const row = await db
     .selectFrom("import_batch")
-    .select(["status", "created_at"])
+    .select(["batch_id", "kind", "status", "row_count", "created_at"])
     .where("club_id", "=", clubId)
     .where("status", "in", ["in_progress", "needs_review"])
     .executeTakeFirst();
-  return row ? { status: row.status as ActiveBatch["status"], createdAt: row.created_at } : null;
+  return row
+    ? { batchId: row.batch_id, kind: row.kind, status: row.status as ActiveBatch["status"], rowCount: row.row_count, createdAt: row.created_at }
+    : null;
 }

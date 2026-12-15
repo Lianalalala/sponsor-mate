@@ -35,6 +35,7 @@ const store: BatchStore = {
   mappingsOf: async () => ({}),
   reserve: async () => { throw new Error("不應該登記"); },
   advance: async () => {}, complete: async () => {}, markNeedsReview: async () => {},
+  active: async () => null, resolve: async () => {}, isResumable: async () => false,
 };
 
 describe("封存區待處理統計", () => {

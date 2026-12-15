@@ -8,6 +8,7 @@ import type { ImportBatchStep } from "../db/index.ts";
 import type { BatchReservation, BatchStore, ReserveInput } from "../import/batch-store.ts";
 import { prepareSource } from "../import/classify.ts";
 import { rawKeys, type ColumnTarget, type SourceMap } from "../import/column-map.ts";
+import { importProblem } from "../import/client-result.ts";
 import { columnLetter, handleImportCommit, type CommitDeps, type ImportWriteClient } from "../import/commit.ts";
 import { washVendorRow } from "../import/vendor-row.ts";
 import { SHEET_NAMES } from "../sheets/schema.ts";
@@ -85,13 +86,16 @@ function fakeSheet(tables: Tables, failAt?: { step: "append_vendors" | "append_s
   return { client, writes };
 }
 
-function fakeStore(reserveResult?: BatchReservation, options: { mappings?: Record<string, unknown>; failAdvance?: ImportBatchStep } = {}) {
+function fakeStore(reserveResult?: BatchReservation, options: {
+  mappings?: Record<string, unknown>; failAdvance?: ImportBatchStep; reserveError?: Error; resumable?: string[];
+} = {}) {
   const log: string[] = [];
   const reserved: ReserveInput[] = [];
   const completed: unknown[] = [];
   const store: BatchStore = {
     mappingsOf: async () => options.mappings ?? {},
     reserve: async (input) => {
+      if (options.reserveError) throw options.reserveError;
       reserved.push(input);
       log.push(`reserve ${input.kind} ${input.rowCount}`);
       return reserveResult ?? { status: "reserved", id: "batch-1" };
@@ -102,6 +106,9 @@ function fakeStore(reserveResult?: BatchReservation, options: { mappings?: Recor
     },
     complete: async (_id, counts) => { completed.push(counts); log.push("complete"); },
     markNeedsReview: async (_id, reason) => { log.push(`review ${reason}`); },
+    active: async () => null,
+    resolve: async (_id, note) => { log.push(`resolve ${note}`); },
+    isResumable: async (batchId) => (options.resumable ?? []).includes(batchId),
   };
   return { store, log, reserved, completed };
 }
@@ -112,6 +119,7 @@ function deps(client: ImportWriteClient, store: BatchStore, overrides: Partial<C
     getUser: async () => LEAD,
     openSheet: async () => ({ status: "ok", client, spreadsheetId: SHEET }),
     createStore: () => store,
+    checkSchema: async () => [],
     now: () => new Date("2026-12-13T07:30:00.000Z"),
     ...overrides,
   };
@@ -342,6 +350,59 @@ describe("匯入寫入：從舊資料封存區補寫", () => {
     const res = await result(await handleImportCommit(post({ mode: "staging", batchId: "IMP-20261213-170000", include: ["legacy"] }), deps(sheet.client, store)));
     assert.equal(res.code, "nothing");
     assert.deepEqual(log, []);
+  });
+});
+
+describe("匯入寫入：12/16 卡住的根本原因與防護（GOAL-FIX F1）", () => {
+  it("重現：資料庫少了 source_name 欄位，保留批次的 INSERT 失敗 → 回傳「還沒寫入」的明確錯誤，前端不再顯示需要核對", async () => {
+    const sheet = fakeSheet(emptyTables());
+    const missingColumn = Object.assign(new Error('column "source_name" of relation "import_batch" does not exist'), { code: "42703" });
+    const { store, log } = fakeStore(undefined, { reserveError: missingColumn });
+    const res = await result(await handleImportCommit(post(uploadBody()), deps(sheet.client, store)));
+    assert.equal(res.code, "reserve_failed");
+    assert.match(res.message, /還沒有寫入/);
+    assert.deepEqual(sheet.writes, []);
+    assert.ok(!log.some((line) => line.startsWith("review")));
+    assert.ok(!JSON.stringify(logs).includes("source_name"), "紀錄不含資料庫原文");
+    const problem = importProblem(res, res.status, true);
+    assert.equal(problem.kind, "error");
+    assert.ok(!problem.message.includes("核對"));
+  });
+
+  it("缺 migration：在讀表、保留批次之前就擋下，回傳清楚的設定錯誤", async () => {
+    const sheet = fakeSheet(emptyTables());
+    let reads = 0;
+    const client: ImportWriteClient = { ...sheet.client, readValues: async (range) => { reads++; return sheet.client.readValues(range); } };
+    const { store, log } = fakeStore();
+    const res = await result(await handleImportCommit(post(uploadBody()),
+      deps(client, store, { checkSchema: async () => ["import_batch.source_name", "import_batch.result_counts"] })));
+    assert.equal(res.status, 503);
+    assert.equal(res.code, "schema_outdated");
+    assert.match(res.message, /npm run db:migrate -- --apply/);
+    assert.deepEqual(log, [], "沒有保留批次");
+    assert.equal(reads, 0, "沒有讀表");
+    assert.equal(importProblem(res, res.status, true).kind, "error");
+  });
+
+  it("補寫剩下的：中斷那批已經新增的同名廠商不重複寫，驗算仍對得上", async () => {
+    const OLD = "IMP-20261213-140000";
+    const tables = emptyTables();
+    tables.vendors.push(VENDOR_COLUMNS.map((c) => (c === "廠商ID" ? "V-0001" : c === "廠商名稱" ? "全家" : c === "資料來源" ? `Excel 匯入｜${OLD}` : "")));
+    const sheet = fakeSheet(tables);
+    const { store } = fakeStore(undefined, { resumable: [OLD] });
+    const res = await result(await handleImportCommit(post(uploadBody({ resumeOf: OLD })), deps(sheet.client, store)));
+    assert.equal(res.status, 200, JSON.stringify(res));
+    assert.equal(res.skippedExisting, 1);
+    assert.deepEqual(tables.vendors.slice(2).map((row) => row[1]), ["全家", "萊爾富"], "全家沒有再寫一次");
+  });
+
+  it("補寫剩下的：那一批沒有核對過就不寫入", async () => {
+    const sheet = fakeSheet(emptyTables());
+    const { store, log } = fakeStore();
+    const res = await result(await handleImportCommit(post(uploadBody({ resumeOf: "IMP-20261213-140000" })), deps(sheet.client, store)));
+    assert.equal(res.code, "changed");
+    assert.deepEqual(log, []);
+    assert.deepEqual(sheet.writes, []);
   });
 });
 

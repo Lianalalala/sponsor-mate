@@ -21,6 +21,32 @@ export type BatchReservation =
   /** 社團綁定的試算表跟這次要寫的不一樣（例如中間被換掉） */
   | { status: "sheet_changed" };
 
+/**
+ * 「核對這一批」解除批次時記下的固定代碼（resolution_note；GOAL-FIX F1，12/16 決策）：
+ * - verified_nothing_written  重新讀表，這批一列都沒寫進去
+ * - verified_all_written      重新讀表，這批全部寫進去了（資料庫規則不允許「等核對 → 完成」，所以用解除＋這個代碼，畫面顯示成完成）
+ * - verified_partial_kept     只寫進一部分，公關長選「保留現狀並解除」
+ * - verified_partial_resume   只寫進一部分，公關長選「補寫剩下的」：之後上傳同一份檔案時跳過這批已寫入的同名廠商
+ */
+export const RESOLUTION_NOTES = [
+  "verified_nothing_written",
+  "verified_all_written",
+  "verified_partial_kept",
+  "verified_partial_resume",
+] as const;
+export type ResolutionNote = (typeof RESOLUTION_NOTES)[number];
+
+/** 這個社團還沒結束（寫入中或等核對）的批次 */
+export interface ActiveBatchRecord {
+  id: string;
+  batchId: string;
+  kind: ImportBatchKind;
+  status: "in_progress" | "needs_review";
+  step: ImportBatchStep;
+  rowCount: number;
+  createdAt: Date;
+}
+
 export interface BatchStore {
   /** 某些批次記的欄位對應（重新整理「整理失敗」的列用）；批次編號 → SourceMap[] */
   mappingsOf(batchIds: string[]): Promise<Record<string, unknown>>;
@@ -29,6 +55,12 @@ export interface BatchStore {
   /** counts：完成時的結果數字（只有數字，存進 result_counts；M5） */
   complete(id: string, counts?: ImportResultCounts): Promise<void>;
   markNeedsReview(id: string, reason: string): Promise<void>;
+  /** 這個社團寫入中／等核對的批次（最多一批） */
+  active(): Promise<ActiveBatchRecord | null>;
+  /** 核對後解除：記下固定代碼、誰、何時。只解除這個社團還沒結束的這一批，對不上就丟錯 */
+  resolve(id: string, note: ResolutionNote): Promise<void>;
+  /** 「補寫剩下的」：這一批是不是已經用 verified_partial_resume 解除 */
+  isResumable(batchId: string): Promise<boolean>;
 }
 
 export interface ReserveInput {
@@ -155,6 +187,50 @@ export function dbBatchStore(db: Kysely<Database>, userId: string, clubId: strin
     async markNeedsReview(id, reason) {
       if (!REASON.test(reason)) throw new BatchStoreError("invalid_input");
       await updateActive(id, { status: "needs_review", review_reason: reason });
+    },
+
+    async active() {
+      const row = await db
+        .selectFrom("import_batch")
+        .select(["id", "batch_id", "kind", "status", "step", "row_count", "created_at"])
+        .where("club_id", "=", clubId)
+        .where("status", "in", ["in_progress", "needs_review"])
+        .executeTakeFirst();
+      return row
+        ? {
+          id: row.id, batchId: row.batch_id, kind: row.kind, status: row.status as ActiveBatchRecord["status"],
+          step: row.step, rowCount: row.row_count, createdAt: row.created_at,
+        }
+        : null;
+    },
+
+    async resolve(id, note) {
+      if (!(RESOLUTION_NOTES as readonly string[]).includes(note)) throw new BatchStoreError("invalid_input");
+      await inTransaction(db, async (trx) => {
+        await begin(trx);
+        const updated = await trx
+          .updateTable("import_batch")
+          .set({ status: "released", resolution_note: note, resolved_by: userId, resolved_at: new Date() })
+          .where("id", "=", id)
+          .where("club_id", "=", clubId)
+          .where("status", "in", ["in_progress", "needs_review"])
+          .executeTakeFirst();
+        if (Number(updated.numUpdatedRows) !== 1) throw new BatchStoreError("operation_mismatch");
+      });
+    },
+
+    async isResumable(batchId) {
+      if (!BATCH_ID.test(batchId)) return false;
+      const row = await db
+        .selectFrom("import_batch")
+        .select("id")
+        .where("club_id", "=", clubId)
+        .where("batch_id", "=", batchId)
+        .where("status", "=", "released")
+        .where("resolution_note", "=", "verified_partial_resume")
+        .where("kind", "=", "upload")
+        .executeTakeFirst();
+      return Boolean(row);
     },
   };
 }

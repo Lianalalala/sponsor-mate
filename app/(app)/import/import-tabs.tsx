@@ -54,13 +54,13 @@ function HistoryTable({ rows, onStart }: { rows: ImportHistoryRow[]; onStart: ()
 
 export default function ImportTabs({
   history,
-  notice,
+  status,
   children,
 }: {
   /** null＝讀不到紀錄 */
   history: ImportHistoryRow[] | null;
-  /** 有寫入中／待核對的批次時的提醒 */
-  notice: { title: string; body: string } | null;
+  /** 有寫入中／待核對的批次時的狀態卡（含「核對這一批」）；兩個分頁都看得到 */
+  status?: ReactNode;
   children: ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>("import");
@@ -76,11 +76,7 @@ export default function ImportTabs({
         value={tab}
         onChange={setTab}
       />
-      {notice && (
-        <Callout tone="warning" className="mt-4" title={notice.title}>
-          <p>{notice.body}</p>
-        </Callout>
-      )}
+      {status}
       <div role="tabpanel" id="import-panel-import" aria-labelledby="import-tab-import" hidden={tab !== "import"} className="mt-4">
         {children}
       </div>

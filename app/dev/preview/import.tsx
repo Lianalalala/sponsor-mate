@@ -61,7 +61,7 @@ export default function ImportSection() {
   return (
     <PreviewSection id="import" title="匯入舊資料" description="欄位對應只剩三列、整理中的等待頁、匯入紀錄分頁。">
       <Screen label="第 2 步：欄位對應（以目標欄位為主，其他 8 欄自動封存）" title="匯入舊資料" icon={<IconImport />}>
-        <ImportTabs history={IMPORT_HISTORY} notice={null}>
+        <ImportTabs history={IMPORT_HISTORY}>
           <Stepper steps={STEPS} current={1} />
           <MappingStep sheet={SHEET} index={0} total={1} onConfirm={notice} onCancel={notice} />
         </ImportTabs>

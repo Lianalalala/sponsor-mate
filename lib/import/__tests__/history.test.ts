@@ -62,6 +62,9 @@ describe("紀錄分頁的一列", () => {
     assert.equal(old.status, "import_review");
     assert.equal(historyRowOf(record({ kind: "staging", sourceName: null })).source, "舊資料封存區（補寫）");
     assert.equal(historyRowOf(record({ status: "released" })).status, "import_released");
+    // 核對後確認全部寫進去了：畫面顯示完成（F1）
+    assert.equal(historyRowOf(record({ status: "released", resolutionNote: "verified_all_written" })).status, "import_done");
+    assert.equal(historyRowOf(record({ status: "released", resolutionNote: "verified_nothing_written" })).status, "import_released");
   });
 
   it("結果數字格式不對就當沒有", () => {
@@ -76,14 +79,16 @@ describe("重新整理後的提示（沿用 BatchStore 規則）", () => {
   });
 
   it("寫入中：提醒等它完成、不要重送", () => {
-    const notice = activeNoticeOf({ status: "in_progress", createdAt: new Date("2026-12-16T06:05:00.000Z") })!;
-    assert.match(notice.title, /正在寫入中（2026\/12\/16 14:05 開始）/u);
+    const notice = activeNoticeOf({ status: "in_progress", createdAt: new Date("2026-12-16T06:05:00.000Z"), rowCount: 12 })!;
+    assert.match(notice.title, /還在寫入（2026\/12\/16 14:05 開始，12 列）/u);
     assert.match(notice.body, /不要重新上傳同一份檔案/u);
+    assert.match(notice.body, /核對這一批/u);
   });
 
-  it("待核對：提醒不能再匯入", () => {
-    const notice = activeNoticeOf({ status: "needs_review", createdAt: new Date() })!;
-    assert.match(notice.title, /需要核對/u);
-    assert.match(notice.body, /核對完成前不能再匯入/u);
+  it("待核對：說明發生什麼事、下一步按「核對這一批」，不叫人去找開發者（F1）", () => {
+    const notice = activeNoticeOf({ status: "needs_review", createdAt: new Date(), rowCount: 3 })!;
+    assert.match(notice.title, /中斷了/u);
+    assert.match(notice.body, /核對這一批/u);
+    assert.ok(!notice.body.includes("開發者"));
   });
 });
