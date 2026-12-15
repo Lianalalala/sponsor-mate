@@ -1,5 +1,5 @@
 // 招商進度用的資料（M12）。只能在伺服器端 import。
-// 目前只讀得到「已寄出」（寄信紀錄在 Neon）；分配資料在 B 線的 vendor_assignment，M13 合併後在這裡補上。
+// 已寄出：Neon 的寄信紀錄；已分配：Neon 的 vendor_assignment（B 線 M7，M13 接上）。
 
 import type { Kysely } from "kysely";
 
@@ -17,4 +17,10 @@ export async function loadSentLinks(db: Kysely<Database>, clubId: string): Promi
     .distinct()
     .execute();
   return rows.map((r) => ({ eventId: r.activity_id, vendorId: r.vendor_id }));
+}
+
+/** 這個社團已分配的（活動, 廠商）組合（vendor_assignment） */
+export async function loadAssignmentLinks(db: Kysely<Database>, clubId: string): Promise<EventVendorLink[]> {
+  const rows = await db.selectFrom("vendor_assignment").select(["event_id", "vendor_id"]).where("club_id", "=", clubId).execute();
+  return rows.map((r) => ({ eventId: r.event_id, vendorId: r.vendor_id }));
 }

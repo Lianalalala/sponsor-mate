@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, use, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { CommandPalette } from "@/components/command-palette";
+import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { Avatar } from "@/components/ui/avatar";
 import { cn } from "@/components/ui/cn";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -121,17 +123,8 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
   const router = useRouter();
   const [signOutError, setSignOutError] = useState("");
 
-  // ⌘K／Ctrl+K：先跳到首頁並聚焦 Agent 輸入框（完整的指令面板在 M12）
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        router.push("/dashboard?focus=agent");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [router]);
+  // ⌘K 指令面板與 G＋H／T／V 快捷鍵（M12，M13 掛上）
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   async function signOut() {
     setSignOutError("");
@@ -184,14 +177,17 @@ export default function AppSidebar({ role, roleLabel, clubName, userName, badges
         </span>
       </div>
 
-      <Link
-        href="/dashboard?focus=agent"
-        className="hidden h-8 items-center gap-2 rounded-control border border-border bg-canvas px-2 text-table text-text-faint hover:border-border-strong hover:text-text-muted focus-visible:outline-2 focus-visible:outline-rose md:flex"
+      <button
+        type="button"
+        onClick={() => setPaletteOpen(true)}
+        className="hidden h-8 items-center gap-2 rounded-control border border-border bg-canvas px-2 text-left text-table text-text-faint hover:border-border-strong hover:text-text-muted focus-visible:outline-2 focus-visible:outline-rose md:flex"
       >
         <IconSearch size={14} />
         <span className="flex-1">搜尋或問 Agent</span>
         <span className="flex gap-0.5"><Kbd>⌘</Kbd><Kbd>K</Kbd></span>
-      </Link>
+      </button>
+      <CommandPalette role={role} canAskAgent open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <KeyboardShortcuts role={role} />
 
       <nav aria-label="主選單" className="flex flex-wrap gap-0.5 md:flex-col md:gap-3">
         {NAV[role].map((section, index) => (

@@ -9,7 +9,7 @@ describe("指令面板", () => {
   it("公關長看得到全部頁面；組員只看到自己的", () => {
     assert.ok(pageItems("pr_lead").some((i) => i.href === "/import"));
     assert.equal(pageItems("member").some((i) => i.href === "/import" || i.href === "/members"), false);
-    assert.ok(pageItems("member").some((i) => i.href === "/work"));
+    assert.ok(pageItems("member").some((i) => i.href === "/tasks") && pageItems("member").some((i) => i.href === "/dashboard"));
   });
 
   it("篩選：不分大小寫、比對名稱與關鍵字、每個字都要符合", () => {
@@ -41,7 +41,7 @@ describe("鍵盤快捷鍵", () => {
 
   it("組員的 G H、G T 都去我的工作", () => {
     const g = nextShortcut({ pendingSince: null }, { ...base, role: "member", key: "g" });
-    assert.deepEqual(nextShortcut(g.state, { ...base, role: "member", key: "h" }).action, { kind: "go", href: "/work" });
+    assert.deepEqual(nextShortcut(g.state, { ...base, role: "member", key: "h" }).action, { kind: "go", href: "/dashboard" });
   });
 
   it("隔太久、或只按 H 不會跳", () => {

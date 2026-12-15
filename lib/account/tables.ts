@@ -18,6 +18,8 @@ export const CLUB_CASCADE_TABLES = [
   "mail_send_attempt",
   "mail_writeback_job",
   "mail_send_conflict",
+  // B 線 M7（M13 合併後列入；也留在 OPTIONAL_CLUB_TABLES 做刪除後的再確認）
+  "vendor_assignment",
 ] as const;
 
 /**

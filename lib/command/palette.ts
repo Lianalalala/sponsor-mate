@@ -26,7 +26,9 @@ const LEAD_PAGES: Array<[string, string, string[]]> = [
   ["設定", "/settings", ["settings"]],
 ];
 const MEMBER_PAGES: Array<[string, string, string[]]> = [
-  ["我的工作", "/work", ["todo", "待辦"]],
+  // M8 之後組員也用首頁 Agent；/work 已轉到 /tasks（M13 整合時更新）
+  ["首頁", "/dashboard", ["agent", "home"]],
+  ["待辦", "/tasks", ["todo"]],
   ["廠商", "/workspace/vendors", ["vendor", "廠商名單"]],
   ["往來紀錄", "/workspace/records", ["record"]],
   ["設定", "/settings", ["settings"]],
@@ -69,7 +71,7 @@ export type ShortcutResult = { state: ShortcutState; action: { kind: "go"; href:
 export function goTargets(role: MemberRole): Record<string, string> {
   return role === "pr_lead"
     ? { h: "/dashboard", t: "/tasks", v: "/workspace/vendors" }
-    : { h: "/work", t: "/work", v: "/workspace/vendors" };
+    : { h: "/dashboard", t: "/tasks", v: "/workspace/vendors" };
 }
 
 export const SHORTCUT_LIST: Array<{ keys: string[]; label: string }> = [

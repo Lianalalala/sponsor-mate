@@ -10,7 +10,7 @@ import { askAgentHref, filterPaletteItems, pageItems, type PaletteItem } from "@
 import type { MemberRole } from "@/lib/members";
 
 /**
- * ⌘K 指令面板（M12，P2）。還沒掛到畫面上：M13 由整合者放進 app/(app)/layout.tsx（側邊欄旁邊）。
+ * ⌘K 指令面板（M12，P2）。M13 掛在側邊欄（components/app-sidebar.tsx），「搜尋或問 Agent」按鈕也會打開它。
  *
  * 用法：
  *   <CommandPalette role={user.role} records={[{ id, label: "示範咖啡", href: "/workspace/vendors?…", group: "廠商" }]} />
@@ -21,8 +21,7 @@ import type { MemberRole } from "@/lib/members";
  * - canAskAgent：選填，最上面是否顯示「問 Agent：〈文字〉」；預設只有公關長（首頁 Agent 目前只給公關長）。
  * - open／onOpenChange：選填，要從外面控制開關時用（例如側邊欄的「搜尋或問 Agent」按鈕）。
  * - listenShortcut：預設 true，自己監聽 ⌘K／Ctrl+K。
- *   注意：components/app-sidebar.tsx 目前也監聽 ⌘K（跳到 /dashboard?focus=agent），掛上這個元件時要拿掉那段。
- *
+ * *
  * 「問 Agent」按 Enter 會帶到 /dashboard?ask=<文字>，首頁要讀 ask 參數放進輸入框送出（B 線）。
  * 只是導覽；每一頁伺服器端仍會檢查權限。
  */
