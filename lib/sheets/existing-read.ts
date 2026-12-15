@@ -26,6 +26,16 @@ export interface ExistingSheetData {
   records: ExistingRecord[];
   /** ①廠商ID → 試算表列號；寫入時更新既有廠商要用 */
   vendorRows: Record<string, number>;
+  /** ①廠商ID → 匯入合併時要用、但 ExistingVendor 沒有的欄位（備註、聯絡備註只往後加，D-041） */
+  vendorDetails: Record<string, VendorDetails>;
+}
+
+export interface VendorDetails {
+  phone: string;
+  title: string;
+  industry: string;
+  contactNote: string;
+  notes: string;
 }
 
 type SheetKey = "vendors" | "events" | "records";
@@ -105,7 +115,14 @@ export function parseExistingSheets(tables: Record<SheetKey, SheetCell[][]>): Ex
     vendorId: cells.廠商ID,
     eventId: cells.活動ID,
   }));
-  return { vendors, events, records, vendorRows };
+  const vendorDetails = Object.fromEntries(vendorRowsRead.map(({ cells }) => [cells.廠商ID, {
+    phone: cells.電話,
+    title: cells.窗口職稱,
+    industry: cells.產業類別,
+    contactNote: cells.聯絡備註,
+    notes: cells.備註,
+  }]));
+  return { vendors, events, records, vendorRows, vendorDetails };
 }
 
 /** 三個分頁各讀一次（整頁，才看得到超出的欄位）；任何一頁失敗就整個失敗，不回傳部分資料 */

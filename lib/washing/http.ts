@@ -61,7 +61,7 @@ const DENIED_MESSAGE: Record<401 | 403, string> = {
 };
 
 export interface WashingEndpointOptions {
-  /** 本機開發工具（/dev/washing）：部署後關閉，只接受 localhost */
+  /** 只接受 localhost 的本機開發工具用：部署後關閉 */
   localOnly?: boolean;
   /** 測試用：換掉讀 session 的方式 */
   checkAccess?: (headers: Headers) => Promise<ImportAccess>;

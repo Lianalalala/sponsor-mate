@@ -30,6 +30,8 @@ export interface Database {
     members_can_send: Generated<boolean>;
     /** 系統在社團雲端硬碟建的「最強一人公關部」資料夾 */
     drive_folder_id: string | null;
+    /** 選了「沒有舊資料，略過」匯入的時間；null＝沒有略過（migration 2026-12-16-102） */
+    import_skipped_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   };
   club_member: {
     id: Generated<string>;
@@ -205,9 +207,18 @@ export interface Database {
     resolution_note: string | null;
     resolved_by: string | null;
     resolved_at: Date | null;
+    /** upload 上傳新檔案／staging 從舊資料封存區補寫（migration 011） */
+    kind: Generated<ImportBatchKind>;
+    /** 每個來源的欄位對應（SourceMap[]，只有欄位名稱）；補寫可以沒有 */
+    column_mapping: unknown | null;
+    /** 來自哪些檔案（只有檔名，不存內容）；舊批次是 null（migration 2026-12-16-101） */
+    source_name: ColumnType<string | null, string | null | undefined, string | null>;
+    /** 完成時的結果數字（ImportResultCounts）；舊批次、沒完成是 null */
+    result_counts: ColumnType<unknown | null, string | null | undefined, string | null>;
   };
 }
 
+export type ImportBatchKind = "upload" | "staging";
 export type ImportBatchStatus = "in_progress" | "needs_review" | "completed" | "released";
 export type ImportBatchStep = "reserved" | "events" | "vendors_create" | "vendors_update" | "records" | "staging";
 

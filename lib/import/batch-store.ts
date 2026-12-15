@@ -8,8 +8,9 @@
 
 import type { Kysely, Updateable } from "kysely";
 
-import type { Database, ImportBatchStep } from "../db/index.ts";
+import type { Database, ImportBatchKind, ImportBatchStep } from "../db/index.ts";
 import { assertPrLead, inTransaction, lockClub, type Trx } from "../provisioning/store.ts";
+import type { ImportResultCounts } from "./history.ts";
 
 export type BatchReservation =
   | { status: "reserved"; id: string }
@@ -21,11 +22,28 @@ export type BatchReservation =
   | { status: "sheet_changed" };
 
 export interface BatchStore {
-  reserve(input: { batchId: string; spreadsheetId: string; rowCount: number }): Promise<BatchReservation>;
+  /** 某些批次記的欄位對應（重新整理「整理失敗」的列用）；批次編號 → SourceMap[] */
+  mappingsOf(batchIds: string[]): Promise<Record<string, unknown>>;
+  reserve(input: ReserveInput): Promise<BatchReservation>;
   advance(id: string, step: ImportBatchStep): Promise<void>;
-  complete(id: string): Promise<void>;
+  /** counts：完成時的結果數字（只有數字，存進 result_counts；M5） */
+  complete(id: string, counts?: ImportResultCounts): Promise<void>;
   markNeedsReview(id: string, reason: string): Promise<void>;
 }
+
+export interface ReserveInput {
+  batchId: string;
+  spreadsheetId: string;
+  rowCount: number;
+  /** 預設 upload；從舊資料封存區補寫是 staging（D-041） */
+  kind?: ImportBatchKind;
+  /** 上傳時每個來源的欄位對應（只有欄位名稱和去處） */
+  columnMapping?: unknown;
+  /** 來自哪些檔案（只有檔名，不存內容；M5） */
+  sourceName?: string | null;
+}
+
+const MAX_MAPPING_BYTES = 60000;
 
 export class BatchStoreError extends Error {
   readonly code: "invalid_input" | "operation_mismatch";
@@ -65,9 +83,14 @@ export function dbBatchStore(db: Kysely<Database>, userId: string, clubId: strin
   }
 
   return {
-    async reserve({ batchId, spreadsheetId, rowCount }) {
+    async reserve({ batchId, spreadsheetId, rowCount, kind = "upload", columnMapping = null, sourceName = null }) {
+      const mappingJson = columnMapping === null ? null : JSON.stringify(columnMapping);
       if (!BATCH_ID.test(batchId) || !SHEET_ID.test(spreadsheetId) ||
-        !Number.isInteger(rowCount) || rowCount < 1 || rowCount > 500) {
+        !Number.isInteger(rowCount) || rowCount < 1 || rowCount > 500 ||
+        (kind !== "upload" && kind !== "staging") ||
+        (kind === "upload" && mappingJson === null) ||
+        (mappingJson !== null && (!Array.isArray(columnMapping) || mappingJson.length > MAX_MAPPING_BYTES)) ||
+        (sourceName !== null && (typeof sourceName !== "string" || sourceName.trim() === "" || sourceName.length > 300))) {
         throw new BatchStoreError("invalid_input");
       }
       return inTransaction(db, async (trx): Promise<BatchReservation> => {
@@ -93,16 +116,41 @@ export function dbBatchStore(db: Kysely<Database>, userId: string, clubId: strin
         if (same) return { status: "busy", batchId, batchStatus: "needs_review" };
         const created = await trx
           .insertInto("import_batch")
-          .values({ club_id: clubId, batch_id: batchId, spreadsheet_id: spreadsheetId, row_count: rowCount, requested_by: userId })
+          .values({
+            club_id: clubId, batch_id: batchId, spreadsheet_id: spreadsheetId, row_count: rowCount, requested_by: userId,
+            kind, column_mapping: mappingJson, source_name: sourceName,
+          })
           .returning("id")
           .executeTakeFirstOrThrow();
         return { status: "reserved", id: created.id };
       });
     },
 
+    async mappingsOf(batchIds) {
+      const ids = [...new Set(batchIds)].filter((id) => BATCH_ID.test(id));
+      if (ids.length === 0) return {};
+      const rows = await db
+        .selectFrom("import_batch")
+        .select(["batch_id", "column_mapping"])
+        .where("club_id", "=", clubId)
+        .where("batch_id", "in", ids)
+        .where("column_mapping", "is not", null)
+        .execute();
+      return Object.fromEntries(rows.map((row) => [row.batch_id, row.column_mapping]));
+    },
+
     advance: (id, step) => updateActive(id, { step }),
 
-    complete: (id) => updateActive(id, { status: "completed", completed_at: new Date() }),
+    complete: (id, counts) => {
+      if (counts !== undefined && !Object.values(counts).every((n) => Number.isSafeInteger(n) && n >= 0)) {
+        throw new BatchStoreError("invalid_input");
+      }
+      return updateActive(id, {
+        status: "completed",
+        completed_at: new Date(),
+        ...(counts ? { result_counts: JSON.stringify(counts) } : {}),
+      });
+    },
 
     async markNeedsReview(id, reason) {
       if (!REASON.test(reason)) throw new BatchStoreError("invalid_input");
