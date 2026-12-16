@@ -17,6 +17,7 @@ const RUNNING: Record<string, string> = {
   propose_vendor: "檢查要新增的廠商",
   propose_vendor_update: "檢查要修改的廠商資料",
   today_send_quota: "查詢今天的寄信額度",
+  list_members: "查詢成員名單",
   propose_assignment: "準備分配確認卡",
   suggest_assignment: "計算平均分配方案",
 };
@@ -36,6 +37,8 @@ export function doneLabel(toolName: string, output: unknown): string {
       const n = count(o.events);
       return n === null ? base : n === 0 ? `${base}（還沒有活動）` : `${base}（${n} 個）`;
     }
+    case "list_members":
+      return typeof o.total === "number" ? `${base}（${o.total} 人）` : base;
     case "list_vendors":
       return typeof o.total === "number" ? `${base}（${o.total} 家）` : base;
     case "list_invitations": {

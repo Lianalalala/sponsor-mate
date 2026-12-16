@@ -40,7 +40,11 @@ export function EventForm({
 }: {
   /** md：活動頁；sm：首頁 Agent 卡片 */
   size?: "sm" | "md";
-  onCreated: (event: CreatedEvent) => void;
+  /**
+   * 建立成功後呼叫。可以回傳 Promise（例如等活動列表重新讀好）：等它完成才把表單清空、按鈕才結束「建立中…」，
+   * 成功訊息和列表裡的新活動會同時出現（12/16 G3）。
+   */
+  onCreated: (event: CreatedEvent) => unknown;
   /** 放在「建立活動」旁邊的按鈕（例如卡片的「取消」）；上傳前就會出現 */
   extraActions?: (busy: boolean) => ReactNode;
   className?: string;
@@ -107,11 +111,12 @@ export function EventForm({
       for (const [k, v] of Object.entries(values)) form.set(k, v);
       form.set("briefEdited", briefEdited ? "true" : "false");
       const data = await postForm("/api/events", form);
+      // 已經寫入：外層更新畫面失敗也不能顯示成「建立失敗」（使用者會再按一次、建出兩筆）
+      await Promise.resolve(onCreated(data.event)).catch(() => undefined);
       setFile(null);
       setFound(null);
       setValues(EMPTY);
       setBriefEdited(false);
-      onCreated(data.event);
     } catch (err) {
       setError((err as Error).message);
     } finally {

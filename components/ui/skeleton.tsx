@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "./cn";
+import { RouteLoadingMark } from "./route-progress";
 
 /** 載入中的灰色塊 */
 export function Skeleton({ className }: { className?: string }) {
@@ -46,6 +47,8 @@ export function PageSkeleton({
 }) {
   return (
     <div role="status" aria-label={title ? `正在載入${title}` : "正在載入"}>
+      {/* 骨架還在，換頁進度條就不跑完（12/16 G3） */}
+      <RouteLoadingMark />
       <div className="sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b border-border bg-canvas px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-1.5 text-body">
           {icon && <span className="text-text-muted">{icon}</span>}

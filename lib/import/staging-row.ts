@@ -21,6 +21,8 @@ export const PENDING_REASON = {
   duplicate: "疑似重複",
   failed: "整理失敗",
   noName: "缺廠商名稱",
+  /** 疑似重複頁選「不同廠商」時把名稱留空＝這列不匯入 */
+  dropped: "公關長選擇不匯入",
 } as const;
 
 /** 合併決定沿用既有下拉選項（D-023 的三個選項，匯入只用其中兩個） */
@@ -33,7 +35,9 @@ export type StagingOutcome =
   | { kind: "written"; vendorId: string; mergeDecision?: keyof typeof MERGE_DECISION_CELL }
   | { kind: "duplicate"; groupCode: string }
   | { kind: "failed" }
-  | { kind: "noName" };
+  | { kind: "noName" }
+  /** 疑似重複頁選「不同廠商」、名稱留空：不匯入（不算待處理） */
+  | { kind: "dropped" };
 
 export interface StagingBatch {
   batchId: string;
@@ -60,6 +64,8 @@ function outcomeCells(outcome: StagingOutcome, stop: boolean): Partial<Record<St
       return { 匯入處置: "待人工覆核", 待確認原因: PENDING_REASON.failed, 確認狀態: "待處理" };
     case "noName":
       return { 匯入處置: "阻擋正式匯入", 待確認原因: PENDING_REASON.noName, 確認狀態: "不匯入" };
+    case "dropped":
+      return { 匯入處置: "阻擋正式匯入", 待確認原因: PENDING_REASON.dropped, 合併決定: "", 確認狀態: "不匯入" };
   }
 }
 

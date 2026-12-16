@@ -29,7 +29,7 @@
 ## F1｜匯入卡住
 
 ### 根本原因（用 `scripts/diag-import.ts` 只讀查 Neon dev，12/16）
-- 連線前確認 `DATABASE_URL` 的 host 是 `ep-tiny-resonance-bb7h0m6w`（repo 裡 `scripts/dev-reset-seeded-club.ts` 記錄的 Neon dev endpoint），整段在 `BEGIN READ ONLY … ROLLBACK` 裡，只有 SELECT，不印 email／token／連線字串。
+- 連線前確認 `DATABASE_URL` 的 host 是 Neon dev 的 endpoint（之後改由 `.env.local` 的 `DEV_DB_ENDPOINT` 比對），整段在 `BEGIN READ ONLY … ROLLBACK` 裡，只有 SELECT，不印 email／token／連線字串。
 - **`import_batch` 一筆紀錄都沒有** → 這次其實沒有保留任何批次、也沒有寫進任何資料。資料沒有不見，是根本沒寫進去。
 - Neon dev **沒跑 `2026-12-16-101-import-batch-meta`**，`import_batch` 沒有 `source_name`、`result_counts`。新版保留批次的 INSERT 帶了 `source_name` → Postgres 回「欄位不存在」→ `/api/import/commit` 的 catch 回 500 `unexpected` → 前端 `client-result.ts` 把「已送出、5xx」一律判成「需要核對」，顯示「本頁不會解除保留」，而且這個畫面沒有任何按鈕。
 - 不是 `markNeedsReview` 觸發的（`commit.ts` 呼叫 `markNeedsReview` 的地方都在保留成功之後；資料庫裡沒有批次，代表根本沒走到那裡）。
@@ -162,7 +162,7 @@
 
 ## 驗收前要跑的指令（Mac Terminal）
 先決定上面第 1 點。之後：
-1. 確認 `.env.local` 連的是 Neon **dev**（`ep-tiny-resonance-…`）
+1. 確認 `.env.local` 連的是 Neon **dev**（`npm run db:migrate` 會印出 endpoint 名稱）
 2. `npm run db:migrate`（先看要跑什麼）→ `npm run db:migrate -- --apply`
 3. `node --env-file=.env.local scripts/diag-import.ts`（只讀）確認 `2026-12-16-101-import-batch-meta` 已執行
 4. `npm run dev`

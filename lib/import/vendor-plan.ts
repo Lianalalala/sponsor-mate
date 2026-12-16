@@ -67,6 +67,8 @@ export interface ImportSummary {
   duplicateRows: number;
   failedRows: number;
   noNameRows: number;
+  /** 疑似重複頁選「不同廠商」時名稱留空、公關長選擇不匯入的列（留在封存區，標「不匯入」） */
+  droppedRows: number;
   /** 程式自動去除的完全相同的列 */
   exactDuplicates: number;
 }
@@ -74,7 +76,8 @@ export interface ImportSummary {
 /** 驗算：寫進廠商名單的列＋留在封存區的列＋去除的重複列＝總列數 */
 export function isBalanced(summary: ImportSummary): boolean {
   return (
-    summary.writtenRows + summary.duplicateRows + summary.failedRows + summary.noNameRows + summary.exactDuplicates ===
+    summary.writtenRows + summary.duplicateRows + summary.failedRows + summary.noNameRows + summary.droppedRows +
+      summary.exactDuplicates ===
     summary.totalRows
   );
 }
@@ -92,6 +95,7 @@ export function combineSummaries(first: ImportSummary, second: ImportSummary): I
     duplicateRows: second.duplicateRows,
     failedRows: first.failedRows,
     noNameRows: first.noNameRows,
+    droppedRows: first.droppedRows + second.droppedRows,
     exactDuplicates: first.exactDuplicates,
   };
 }
@@ -221,6 +225,7 @@ export function planImport(input: PlanImportInput): PlanImportResult {
     duplicateRows,
     failedRows: failed.length,
     noNameRows: classification.noName.length,
+    droppedRows: 0,
     exactDuplicates: input.exactDuplicates,
   };
   return { plan, classification, summary };
@@ -235,7 +240,7 @@ export type GroupDecision =
   | { kind: "skip" }
   /** target：併進哪一家既有廠商（ID），或 NEW_VENDOR；fields：不一致欄位選的值（沒給就用預設值） */
   | { kind: "merge"; target?: string; fields?: Partial<Record<MergeField, string>> }
-  /** names：各列改成的名稱（同名的要先改名才能寫入，D-037） */
+  /** names：各列改成的名稱（同名的要先改名才能寫入，D-037）；留空＝這列不匯入 */
   | { kind: "separate"; names?: Record<string, string> };
 
 export interface GroupBlocker {
@@ -325,7 +330,7 @@ export function planDuplicates(input: PlanDuplicatesInput): PlanDuplicatesResult
   const takenNames = new Set(existing.map((vendor) => vendorNameKey(vendor.name)));
   const summary: ImportSummary = {
     totalRows: 0, vendorsCreated: 0, vendorsUpdated: 0, writtenRows: 0, noContact: 0, stopContact: 0,
-    duplicateGroups: 0, duplicateRows: 0, failedRows: 0, noNameRows: 0, exactDuplicates: 0,
+    duplicateGroups: 0, duplicateRows: 0, failedRows: 0, noNameRows: 0, droppedRows: 0, exactDuplicates: 0,
   };
 
   const markWritten = (rows: VendorCandidate[], vendorId: string, mergeDecision: "merge" | "separate") => {
@@ -351,8 +356,9 @@ export function planDuplicates(input: PlanDuplicatesInput): PlanDuplicatesResult
 
     if (decision.kind === "separate") {
       const names = rows.map((row) => (decision.names?.[row.id] ?? row.vendorName ?? "").trim());
-      const clash = rows.filter((row, i) => !names[i] || takenNames.has(vendorNameKey(names[i])) ||
-        names.some((other, j) => j !== i && vendorNameKey(other) === vendorNameKey(names[i])));
+      // 名稱留空＝這列不匯入（全部留空也可以）；有名稱的列才檢查同名（D-037）
+      const clash = rows.filter((row, i) => names[i] !== "" && (takenNames.has(vendorNameKey(names[i])) ||
+        names.some((other, j) => j !== i && other !== "" && vendorNameKey(other) === vendorNameKey(names[i]))));
       if (clash.length > 0) {
         blockers.push({
           signature: group.signature,
@@ -362,9 +368,15 @@ export function planDuplicates(input: PlanDuplicatesInput): PlanDuplicatesResult
         });
         continue;
       }
-      names.forEach((name) => takenNames.add(vendorNameKey(name)));
+      names.forEach((name) => name && takenNames.add(vendorNameKey(name)));
       steps.push(() => {
         rows.forEach((row, i) => {
+          if (!names[i]) {
+            const stagingId = row.stagingId ?? stagingIdOf(batch.batchId, row.id);
+            plan.stagingUpdate.push({ stagingId, changes: stagingChanges(row, { kind: "dropped" }) });
+            summary.droppedRows += 1;
+            return;
+          }
           const id = nextId();
           const vendor = candidateVendorRow(id, row, batch, names[i]);
           plan.vendorsCreate.push(vendor);
@@ -372,8 +384,8 @@ export function planDuplicates(input: PlanDuplicatesInput): PlanDuplicatesResult
           if (!hasAnyContact(contactOf(vendor))) summary.noContact += 1;
           if (row.stopContact) summary.stopContact += 1;
           markWritten([row], id, "separate");
+          summary.writtenRows += 1;
         });
-        summary.writtenRows += rows.length;
       });
       continue;
     }

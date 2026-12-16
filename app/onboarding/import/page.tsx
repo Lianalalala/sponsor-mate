@@ -1,3 +1,6 @@
+import { Suspense } from "react";
+
+import { OnboardingSkeleton } from "@/components/onboarding/skeleton";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -8,7 +11,17 @@ import { loadOnboarding } from "@/lib/onboarding/current";
 export const metadata = { title: "匯入舊資料｜最強一人公關部" };
 
 // D-014：Data washing machine 是獨立功能，onboarding 只放入口；舊資料不一定一次到齊，所以可以跳過。
-export default async function ImportStep() {
+// 讀登入者（headers／資料庫）放在頁面自己的 Suspense 裡：onboarding 各步驟之間換頁時，
+// layout 的 Suspense 已經掛著、接不到這一頁，沒有這層會被 Next 判定為 blocking route（12/16 G3）。
+export default function ImportStep() {
+  return (
+    <Suspense fallback={<OnboardingSkeleton />}>
+      <ImportStepContent />
+    </Suspense>
+  );
+}
+
+async function ImportStepContent() {
   const { user, panel } = await loadOnboarding();
   if (!user) redirect("/onboarding");
   if (user.role !== "pr_lead") redirect("/start");

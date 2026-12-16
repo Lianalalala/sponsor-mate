@@ -26,6 +26,7 @@ import { STAGING_COLUMNS } from "../washing/staging.ts";
 import { VENDOR_COLUMNS, type SheetRow, type VendorColumn } from "../washing/write-plan.ts";
 import type { BatchStore } from "./batch-store.ts";
 import { MERGE_FIELDS, type ImportExistingVendor } from "./classify.ts";
+import { MAX_NAME_LENGTH } from "./duplicate-actions.ts";
 import { vendorNameKey } from "../washing/duplicates.ts";
 import { importSourceLabel } from "../washing/write-plan.ts";
 import { SCHEMA_OUTDATED_MESSAGE } from "./schema-check.ts";
@@ -90,7 +91,16 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const shortText = (value: unknown, max = 2000): value is string => typeof value === "string" && value.length <= max;
 const ROW_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const BATCH_ID = /^IMP-[0-9]{8}-[0-9]{6}$/;
-const NAME_TEXT = /^[^\p{Cc}\u2028\u2029]{1,100}$/u;
+/** 「不同廠商」改的名稱；空字串＝這列不匯入。上限跟舊表的名稱長度一致放寬到 300 字（舊表名稱可能超過 100 字） */
+const NAME_TEXT = new RegExp(`^[^\\p{Cc}\\u2028\\u2029]{0,${MAX_NAME_LENGTH}}$`, "u");
+const MAX_SIGNATURE_LENGTH = 50000;
+
+/** 請求格式不對：message 會原樣回給畫面，所以只放固定文字和數字，不放儲存格內容 */
+class BadInput extends Error {}
+function bad(message: string): never {
+  throw new BadInput(message);
+}
+const GENERIC_BAD_REQUEST = "資料格式不正確，請重新整理頁面再試。";
 
 // ---------- 解析請求 ----------
 
@@ -161,8 +171,11 @@ function parseDecision(value: unknown): GroupDecision | null {
     if (value.names !== undefined) {
       if (!record(value.names)) return null;
       for (const [id, name] of Object.entries(value.names)) {
-        if (!ROW_ID.test(id) || typeof name !== "string" || !NAME_TEXT.test(name.trim())) return null;
-        names[id] = name.trim();
+        if (!ROW_ID.test(id) || typeof name !== "string") return null;
+        if (!NAME_TEXT.test(name.trim())) {
+          bad(`「不同廠商」填的名稱最多 ${MAX_NAME_LENGTH} 個字，也不能有換行。請修改後再按寫入，已經選好的決定都還在。`);
+        }
+        names[id] = name.trim(); // 空字串＝這列不匯入
       }
     }
     return { kind: "separate", names };
@@ -170,8 +183,26 @@ function parseDecision(value: unknown): GroupDecision | null {
   return null;
 }
 
+/** 解析失敗回傳 null（測試、舊呼叫端用）；要知道原因用 parseCommitRequest */
 export function parseCommitInput(body: unknown): UploadInput | StagingInput | null {
-  if (!record(body) || typeof body.batchId !== "string" || !BATCH_ID.test(body.batchId)) return null;
+  const result = parseCommitRequest(body);
+  return "input" in result ? result.input : null;
+}
+
+/** 解析請求；格式不對時回傳可以直接給畫面看的原因 */
+export function parseCommitRequest(body: unknown): { input: UploadInput | StagingInput } | { error: string } {
+  try {
+    const input = parseBody(body);
+    return input ? { input } : { error: GENERIC_BAD_REQUEST };
+  } catch (error) {
+    if (error instanceof BadInput) return { error: error.message };
+    throw error;
+  }
+}
+
+function parseBody(body: unknown): UploadInput | StagingInput | null {
+  if (!record(body)) return null;
+  if (typeof body.batchId !== "string" || !BATCH_ID.test(body.batchId)) bad("這次的批次編號不正確，請重新整理頁面再試。");
   if (body.mode === "upload") {
     if (!Array.isArray(body.sources) || body.sources.length === 0 || body.sources.length > 20) return null;
     if (!body.sources.every(isValidSourceMap)) return null;
@@ -182,7 +213,8 @@ export function parseCommitInput(body: unknown): UploadInput | StagingInput | nu
     if (body.resumeOf !== undefined && body.resumeOf !== null && !(typeof body.resumeOf === "string" && BATCH_ID.test(body.resumeOf))) return null;
     if (body.resumeOf === body.batchId) return null;
     const total = body.rows.length + body.failed.length;
-    if (total === 0 || total > MAX_IMPORT_ROWS) return null;
+    if (total === 0) bad("這一批沒有任何列，請重新整理頁面再試。");
+    if (total > MAX_IMPORT_ROWS) bad(`一次最多寫入 ${MAX_IMPORT_ROWS} 列，這一批有 ${total} 列。請重新整理頁面再試。`);
     const ids = new Set<string>();
     const unique = (row: SourceRow) => !ids.has(`${row.source}\u0000${row.id}`) && ids.add(`${row.source}\u0000${row.id}`);
     const rows: UploadInput["rows"] = [];
@@ -216,11 +248,13 @@ export function parseCommitInput(body: unknown): UploadInput | StagingInput | nu
     if (!Array.isArray(body.include) || body.include.length === 0 || !body.include.every((k) => kinds.includes(k as PendingKind))) return null;
     const decisions: Record<string, GroupDecision> = {};
     if (body.decisions !== undefined) {
-      if (!record(body.decisions) || Object.keys(body.decisions).length > MAX_IMPORT_ROWS) return null;
+      if (!record(body.decisions)) return null;
+      if (Object.keys(body.decisions).length > MAX_IMPORT_ROWS) bad(`疑似重複一次最多處理 ${MAX_IMPORT_ROWS} 組，請分次寫入。`);
       for (const [signature, value] of Object.entries(body.decisions)) {
+        if (signature.length > MAX_SIGNATURE_LENGTH) bad("有一組疑似重複太大，請重新整理頁面再試；一直出現請聯絡專案開發者。");
         const decision = parseDecision(value);
-        if (!decision || signature.length > 20000) return null;
-        decisions[signature] = decision;
+        if (!decision) bad("疑似重複的決定格式不正確，請重新整理頁面再試。");
+        decisions[signature] = decision!;
       }
     }
     const rewashed = new Map<string, AiFields | null>();
@@ -419,13 +453,13 @@ export async function handleImportCommit(request: Request, deps: CommitDeps): Pr
   // 資料庫還沒更新（缺 migration）：在讀表、保留批次之前就擋下（12/16 卡住的根本原因）
   if ((await deps.checkSchema()).length > 0) return fail(503, "schema_outdated", SCHEMA_OUTDATED_MESSAGE);
 
-  let input: UploadInput | StagingInput | null = null;
+  let body: unknown = null;
   try {
-    input = parseCommitInput(await request.json());
+    body = await request.json();
   } catch { /* 不是 JSON */ }
-  if (!input) {
-    return fail(400, "bad_request", `資料格式不正確，或超過一次 ${MAX_IMPORT_ROWS} 列的上限，請重新整理頁面再試。`);
-  }
+  const parsed = parseCommitRequest(body);
+  if ("error" in parsed) return fail(400, "bad_request", parsed.error);
+  const { input } = parsed;
 
   const sheet = await deps.openSheet(clubUser);
   if (sheet.status !== "ok") {

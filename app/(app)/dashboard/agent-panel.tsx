@@ -15,6 +15,7 @@ import { askFromQuery } from "@/lib/tasks/ask";
 import { mergeStep, splitLines, type StepView } from "@/lib/agent/stream-parse";
 import { restoreTurns, saveTurns } from "@/lib/agent/chat-storage";
 import type { SummaryChip } from "@/lib/tasks/summary";
+import { TASK_CHANGING_STATUSES, type DraftStatus } from "@/lib/tasks/status";
 import { Badge, Button, ButtonLink, Callout, Card, cn, IconArrowRight, IconCheck, IconClose, IconSend, SectionLabel, Spinner } from "@/components/ui";
 
 // 首頁 Agent 對話框（12/12 第一版，版面參考 Attio 首頁；M8 起公關長與組員都用這一頁）。
@@ -88,6 +89,10 @@ export default function AgentPanel({ greeting, emptyState, role, storageKey, sum
   summary?: Promise<SummaryChip[]>;
 }) {
   const router = useRouter();
+  // 卡片寫入後（寄出、送審、分配、建立活動）重新讀伺服器資料：側邊欄待辦徽章、「完成設定」清單、今日摘要才會跟著更新（12/16 G3）。
+  // 包在 transition 裡，已經顯示的內容不會先變回骨架；對話存在 client state，不受影響。
+  const refreshServerData = () => startTransition(() => router.refresh());
+  const onDraftChanged = (status: DraftStatus) => { if (TASK_CHANGING_STATUSES.includes(status)) refreshServerData(); };
   const [turns, setTurns] = useState<Turn[]>([]);
   const [live, setLive] = useState<{ text: string; steps: StepView[] } | null>(null);
   // 換頁不清空對話（M6 P1）：存在 sessionStorage（只在這個瀏覽器分頁，關掉就清掉；不存資料庫，D-038）
@@ -213,23 +218,26 @@ export default function AgentPanel({ greeting, emptyState, role, storageKey, sum
                   <p className="whitespace-pre-wrap text-body leading-relaxed text-text">{turn.content}</p>
                   {turn.createEvent && (
                     <CreateEventCard
-                      onCreated={(event: CreatedEvent) => void send(resumeMessage(event, turn.resumeFor ?? ""), `已建立活動「${event.name}」`)}
+                      onCreated={(event: CreatedEvent) => {
+                        refreshServerData();
+                        void send(resumeMessage(event, turn.resumeFor ?? ""), `已建立活動「${event.name}」`);
+                      }}
                     />
                   )}
                   {turn.assignments && turn.assignments.length > 0 && (
-                    <ul className="space-y-3">{turn.assignments.map((a, j) => <AssignmentCard key={`${a.eventId}-${j}`} card={a} />)}</ul>
+                    <ul className="space-y-3">{turn.assignments.map((a, j) => <AssignmentCard key={`${a.eventId}-${j}`} card={a} onDone={refreshServerData} />)}</ul>
                   )}
                   {turn.vendorUpdates && turn.vendorUpdates.length > 0 && (
                     <ul className="space-y-3">{turn.vendorUpdates.map((u) => <VendorUpdateCard key={u.id} update={u} />)}</ul>
                   )}
                   {turn.vendors && turn.vendors.length > 0 && (
-                    <ul className="space-y-3">{turn.vendors.map((v) => <VendorCard key={v.id + v.name} vendor={v} />)}</ul>
+                    <ul className="space-y-3">{turn.vendors.map((v) => <VendorCard key={v.id + v.name} vendor={v} onAdded={refreshServerData} />)}</ul>
                   )}
                   {turn.drafts && turn.drafts.length > 0 && (
-                    <ul className="space-y-3">{turn.drafts.map((d) => <DraftCard key={d.id} draft={d} />)}</ul>
+                    <ul className="space-y-3">{turn.drafts.map((d) => <DraftCard key={d.id} draft={d} onChanged={onDraftChanged} />)}</ul>
                   )}
                   {turn.draftIds && turn.draftIds.length > 0 && (
-                    <ul className="space-y-3">{turn.draftIds.map((id) => <RestoredDraft key={id} draftId={id} />)}</ul>
+                    <ul className="space-y-3">{turn.draftIds.map((id) => <RestoredDraft key={id} draftId={id} onChanged={onDraftChanged} />)}</ul>
                   )}
                   {turn.links && turn.links.length > 0 && (
                     <div className="flex flex-wrap gap-2">
@@ -349,7 +357,7 @@ function Steps({ steps }: { steps: StepView[] }) {
 }
 
 /** 還原的信件卡片：重新向伺服器讀目前狀態（權限也由伺服器再檢查） */
-function RestoredDraft({ draftId }: { draftId: string }) {
+function RestoredDraft({ draftId, onChanged }: { draftId: string; onChanged: (status: DraftStatus) => void }) {
   const [card, setCard] = useState<DraftCardData | null | "gone">(null);
   useEffect(() => {
     let alive = true;
@@ -361,7 +369,7 @@ function RestoredDraft({ draftId }: { draftId: string }) {
   }, [draftId]);
   if (card === "gone") return null;
   if (!card) return <li><Card className="flex items-center gap-2 px-4 py-3 text-table text-text-muted"><Spinner />讀取信件卡片…</Card></li>;
-  return <DraftCard draft={card} />;
+  return <DraftCard draft={card} onChanged={onChanged} />;
 }
 
 // 首頁新使用者引導：活動紀錄、廠商名單空的時候，在輸入框下方顯示引導卡（M6）
@@ -396,7 +404,7 @@ function CancelledNote({ children }: { children: React.ReactNode }) {
 }
 
 // 新增廠商確認卡：按「確認新增」才寫進廠商名單（伺服器端會用最新的廠商名單再檢查一次重複）。
-function VendorCard({ vendor }: { vendor: VendorProposal }) {
+function VendorCard({ vendor, onAdded }: { vendor: VendorProposal; onAdded: () => void }) {
   const [state, setState] = useState<"open" | "added" | "cancelled">("open");
   const [addedId, setAddedId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -412,6 +420,7 @@ function VendorCard({ vendor }: { vendor: VendorProposal }) {
       });
       setAddedId(result.vendor.id);
       setState("added");
+      onAdded();
     } catch (e) {
       setError((e as Error).message);
     } finally {

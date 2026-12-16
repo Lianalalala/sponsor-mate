@@ -16,7 +16,7 @@ import {
 } from "../column-map.ts";
 import { appendNotes, legacyLine, legacyLines } from "../notes.ts";
 import { candidateFromStaging, newStagingRow, readStagingRecord } from "../staging-row.ts";
-import { isBalanced, mergeAllInZone, planDuplicates, planImport, NEW_VENDOR } from "../vendor-plan.ts";
+import { combineSummaries, isBalanced, mergeAllInZone, planDuplicates, planImport, NEW_VENDOR } from "../vendor-plan.ts";
 import { splitContact, washVendorRow, type VendorCandidate } from "../vendor-row.ts";
 
 const golden = JSON.parse(readFileSync(new URL("../../washing/__tests__/golden.json", import.meta.url), "utf8")) as {
@@ -170,6 +170,59 @@ describe("分類", () => {
   });
 });
 
+describe("疑似重複不能串成一大組（12/16 下午回報）", () => {
+  // 重現：一個分頁並排了兩張表，同一列左邊是 A 家、右邊是 B 家；名稱取左邊、Email 取右邊，
+  // 就出現「甜點盒」配上「示範設計」「東尼小舖」的 Email。以前同名、同 Email 都直接 union，
+  // 示範設計 —Email— 甜點盒 —名稱— 甜點盒 —Email— 東尼小舖，五列被串成同一組。
+  const twoSheets = () => {
+    const a = washAll(["廠商", "Email"], [
+      ["示範設計", "service@design.example.com"],
+      ["東尼小舖", "cs@tony.example.com"],
+      ["甜點盒", "service@sweetbox.example.com"],
+    ], ["廠商名稱", "Email"], "總表").candidates.map((c) => ({ ...c, id: `S1-${c.id}` }));
+    const b = washAll(["廠商", "Email"], [
+      ["甜點盒", "service@design.example.com"],
+      ["甜點盒", "cs@tony.example.com"],
+    ], ["廠商名稱", "Email"], "合作廠商").candidates.map((c) => ({ ...c, id: `S2-${c.id}` }));
+    return [...a, ...b];
+  };
+
+  it("同 Email、不同名稱的列各自成一組（Email 相同、名稱不同），不跟同名的組串在一起", () => {
+    const result = classifyRows(twoSheets(), []);
+    assert.deepEqual(result.groups.map((g) => g.rowIds), [["S1-R2", "S2-R2"], ["S1-R3", "S2-R3"]]);
+    assert.ok(result.groups.every((g) => g.rowIds.length === 2));
+    assert.ok(result.groups.every((g) => g.zone === "C"));
+    assert.match(result.groups[0].evidence[0], /^Email 相同、名稱不同/u);
+    assert.ok(result.groups.every((g) => !g.evidence.some((line) => line.startsWith("Email 不同"))));
+    // 自己的 Email 那一列甜點盒沒有可疑的對象：直接寫入
+    assert.deepEqual(result.direct.map((r) => r.id), ["S1-R4"]);
+  });
+
+  it("名稱相同、Email 一致或不同的列仍在同一組；名稱互相包含又同 Email 也是同一組（不算 Email 衝突）", () => {
+    const { candidates } = washAll(["廠商", "Email"], [
+      ["甜點盒", "a@sweetbox.example.com"],
+      ["甜點盒", "b@sweetbox.example.com"],
+      ["全家", "fm@example.com"],
+      ["全家便利商店", "fm@example.com"],
+    ], ["廠商名稱", "Email"]);
+    const groups = classifyRows(candidates, []).groups;
+    assert.deepEqual(groups.map((g) => g.rowIds), [["R2", "R3"], ["R4", "R5"]]);
+    assert.match(groups[0].evidence.join("；"), /Email 不同/u);
+    assert.match(groups[1].evidence.join("；"), /名稱相似.*Email 相同/u);
+  });
+
+  it("跟廠商名單既有廠商同 Email、不同名稱：自成一組，不把既有廠商的同名列也串進來", () => {
+    const { candidates } = washAll(["廠商", "Email"], [
+      ["甜點盒", "hello@qingqiu.example.com"],
+      ["青丘烘焙", ""],
+    ], ["廠商名稱", "Email"]);
+    const existing = [existingVendor({ email: "hello@qingqiu.example.com" })];
+    const groups = classifyRows(candidates, existing).groups;
+    assert.deepEqual(groups.map((g) => [g.rowIds, g.existing.map((v) => v.id)]), [[["R2"], ["V-0001"]]]);
+    assert.match(groups[0].evidence[0], /^Email 相同、名稱不同/u);
+  });
+});
+
 describe("寫入計畫與驗算", () => {
   it("第一階段：直接寫入的列寫進廠商名單，每一列都在封存區留底；驗算對得上", () => {
     const { candidates, prepared } = golden12();
@@ -265,6 +318,34 @@ describe("寫入計畫與驗算", () => {
     assert.deepEqual(renamed.blockers, []);
     assert.deepEqual(renamed.plan.vendorsCreate.map((v) => v.廠商名稱), ["全家", "全家（公館店）"]);
     assert.equal(renamed.plan.stagingUpdate[0].changes.合併決定, "不同廠商，不合併");
+  });
+
+  it("選「不同廠商」時名稱留空＝這列不匯入（標不匯入、算進 droppedRows）；全部留空也可以；有名稱的列仍要不重複", () => {
+    const { candidates } = washAll(["廠商", "Email"], [["全家", "a@x.com"], ["全家", "b@x.com"], ["全家", "c@x.com"]], ["廠商名稱", "Email"]);
+    const first = planImport({ candidates, failed: [], existing: [], exactDuplicates: 0, batch });
+    const [group] = first.classification.groups;
+    const plan = (names: Record<string, string>) => planDuplicates({
+      groups: [group], decisions: { [group.signature]: { kind: "separate", names } }, candidates, existing: [], batch,
+    });
+    const one = plan({ R3: "", R4: "全家（公館店）" });
+    assert.deepEqual(one.blockers, []);
+    assert.deepEqual(one.plan.vendorsCreate.map((v) => v.廠商名稱), ["全家", "全家（公館店）"]);
+    const dropped = one.plan.stagingUpdate.find((u) => u.stagingId.endsWith("-R3"))!;
+    assert.equal(dropped.changes.確認狀態, "不匯入");
+    assert.equal(dropped.changes.待確認原因, "公關長選擇不匯入");
+    assert.equal(one.summary.droppedRows, 1);
+    assert.equal(one.summary.writtenRows, 2);
+    assert.ok(isBalanced(combineSummaries(first.summary, one.summary)));
+
+    const all = plan({ R2: "", R3: " ", R4: "" });
+    assert.deepEqual(all.blockers, []);
+    assert.equal(all.plan.vendorsCreate.length, 0);
+    assert.equal(all.plan.stagingUpdate.length, 3);
+    assert.equal(all.summary.droppedRows, 3);
+    assert.ok(isBalanced(combineSummaries(first.summary, all.summary)));
+
+    const clash = plan({ R2: "", R3: "全家", R4: "全家" });
+    assert.deepEqual(clash.blockers[0].rowIds, ["R3", "R4"]);
   });
 
   it("C 區沒選不一致欄位的值就不能合併；選了就可以，新增一家", () => {

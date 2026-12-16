@@ -30,12 +30,12 @@ describe("檔名", () => {
 });
 
 describe("結果數字", () => {
-  it("只存數字：新增、更新、留在封存區（疑似重複＋整理失敗＋缺名稱）", () => {
+  it("只存數字：新增、更新、留在封存區（疑似重複＋整理失敗＋缺名稱＋選擇不匯入）", () => {
     const counts = resultCountsOf({
-      totalRows: 100, vendorsCreated: 70, vendorsUpdated: 5, writtenRows: 80, noContact: 3, stopContact: 1,
-      duplicateGroups: 4, duplicateRows: 9, failedRows: 6, noNameRows: 2, exactDuplicates: 3,
+      totalRows: 100, vendorsCreated: 70, vendorsUpdated: 5, writtenRows: 79, noContact: 3, stopContact: 1,
+      duplicateGroups: 4, duplicateRows: 9, failedRows: 6, noNameRows: 2, droppedRows: 1, exactDuplicates: 3,
     });
-    assert.deepEqual(counts, { totalRows: 100, vendorsCreated: 70, vendorsUpdated: 5, archivedRows: 17 });
+    assert.deepEqual(counts, { totalRows: 100, vendorsCreated: 70, vendorsUpdated: 5, archivedRows: 18 });
   });
 });
 

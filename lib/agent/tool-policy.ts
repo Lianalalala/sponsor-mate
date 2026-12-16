@@ -1,4 +1,5 @@
 // 首頁 Agent 依角色能用哪些工具（M8）。純函式；chat.ts 用 selectTools 只把清單裡的工具交給模型。
+// 成員名單（list_members，含 Email）只給公關長：跟「成員與權限」頁一樣只有公關長看得到；組員也沒有分配工具，用不到。
 // 組員：只能看／寫分配給自己的廠商（工具內部也會再檢查，見 chat.ts 的 memberScope），不能分配、不能建立活動、不能新增或修改廠商。
 // 兩種角色都沒有寄出、核准、送審、退回的工具（D-038）：那些只能由人按卡片上的按鈕。
 
@@ -6,7 +7,7 @@ import type { MemberRole } from "../members.ts";
 
 export const LEAD_TOOLS = [
   "list_events", "show_create_event_card", "list_vendors", "list_invitations", "write_invitations", "rewrite_invitation",
-  "propose_vendor", "propose_vendor_update", "today_send_quota", "propose_assignment", "suggest_assignment",
+  "propose_vendor", "propose_vendor_update", "today_send_quota", "list_members", "propose_assignment", "suggest_assignment",
 ] as const;
 
 export const MEMBER_TOOLS = ["list_events", "list_vendors", "list_invitations", "write_invitations", "rewrite_invitation", "today_send_quota"] as const;

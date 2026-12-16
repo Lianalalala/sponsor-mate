@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 
 import { Button, Callout, IconUpload, Input, Label, Select, Spinner, Textarea, buttonClass, cn } from "@/components/ui";
 import { EventForm, NEW_EVENT_STATUS_OPTIONS as STATUSES, type CreatedEvent } from "@/components/events/event-form";
+import { useRefreshAndWait } from "@/components/ui/use-refresh";
 import { proposalSizeError } from "@/lib/events/form-check";
 
 /** 標籤＋欄位（欄位放在 label 裡，維持原本的點標籤即聚焦） */
@@ -69,8 +70,7 @@ export function StatusSelect({ eventId, status }: { eventId: string; status: str
  * 12/16 F4：表單和首頁 Agent 卡片共用 EventForm；活動簡介、合作需求可以修改，以使用者送出的為準。
  */
 export function CreateEventForm() {
-  const router = useRouter();
-  const [, startTransition] = useTransition();
+  const refreshAndWait = useRefreshAndWait();
   const [done, setDone] = useState<CreatedEvent | null>(null);
 
   return (
@@ -82,9 +82,10 @@ export function CreateEventForm() {
         </Callout>
       )}
       <EventForm
-        onCreated={(event) => {
+        onCreated={async (event) => {
+          // 12/16 G3：先等活動列表重新讀好，成功訊息再跟新活動一起出現（這段時間按鈕維持「建立中…」）
+          await refreshAndWait();
           setDone(event);
-          startTransition(() => router.refresh());
         }}
       />
     </div>

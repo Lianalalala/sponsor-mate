@@ -1,3 +1,6 @@
+import { Suspense } from "react";
+
+import { OnboardingSkeleton } from "@/components/onboarding/skeleton";
 import OnboardingShell, { MiniApp, MiniTable, Notice } from "@/components/onboarding/shell";
 import { Avatar, ButtonLink, StatusChip } from "@/components/ui";
 import { loadOnboarding } from "@/lib/onboarding/current";
@@ -6,7 +9,17 @@ import { GoogleSignIn, SwitchAccount } from "./google-sign-in";
 
 export const metadata = { title: "開始使用｜最強一人公關部" };
 
-export default async function Welcome(props: PageProps<"/onboarding">) {
+// 讀登入者（headers／資料庫）放在頁面自己的 Suspense 裡：onboarding 各步驟之間換頁時，
+// layout 的 Suspense 已經掛著、接不到這一頁，沒有這層會被 Next 判定為 blocking route（12/16 G3）。
+export default function Welcome(props: PageProps<"/onboarding">) {
+  return (
+    <Suspense fallback={<OnboardingSkeleton />}>
+      <WelcomeContent {...props} />
+    </Suspense>
+  );
+}
+
+async function WelcomeContent(props: PageProps<"/onboarding">) {
   // 已經登入就不自動跳走：顯示是誰，讓人選「用這個帳號繼續」或「換一個帳號」
   const [{ user, profile }, params] = await Promise.all([loadOnboarding(), props.searchParams]);
   return (

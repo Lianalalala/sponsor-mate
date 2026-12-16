@@ -2,13 +2,13 @@
 
 // 第 4 步：疑似重複頁（D-041、D-023）。不能自動合併：A、B 區的整區按鈕也是公關長按的。
 // 決定只有「同一家，合併」「不同廠商」，每組都可以「略過」（留在舊資料封存區待處理）。
-// 名稱完全相同卻選「不同廠商」要先改名（D-037）。伺服器會用封存區的最新內容重算，再檢查一次。
-
-import { useState } from "react";
+// 名稱完全相同卻選「不同廠商」要先改名（D-037）；名稱留空＝這列不匯入（全部留空也可以）。
+// 伺服器會用封存區的最新內容重算，再檢查一次。
+// 決定由 import-workspace 保管（送出失敗、重新進來都不會消失）。
 
 import { Badge, Button, Callout, Input } from "@/components/ui";
 import type { FieldConflict } from "@/lib/import/classify";
-import { separateAll } from "@/lib/import/duplicate-actions";
+import { MAX_NAME_LENGTH, separateAll } from "@/lib/import/duplicate-actions";
 import { mergeAllInZone, type GroupBlocker, type GroupDecision } from "@/lib/import/vendor-plan";
 
 import type { PendingGroup } from "./import-client";
@@ -135,17 +135,30 @@ function GroupCard({
 
       {decision.kind === "separate" && (
         <div className="mt-3 space-y-2">
-          <p className={`text-table ${muted}`}>名稱一樣的要先改名才能寫入，例如「全家（公館店）」。</p>
-          {group.rows.map((row) => (
-            <label key={row.id} className="grid gap-1 sm:grid-cols-[9rem_1fr] sm:items-center">
-              <span className="text-table text-text">第 {row.rowNumber} 列的名稱</span>
-              <Input
-                value={names[row.id] ?? row.vendorName}
-                maxLength={100}
-                onChange={(e) => onChange({ kind: "separate", names: { ...names, [row.id]: e.target.value } })}
-              />
-            </label>
-          ))}
+          <p className={`text-table ${muted}`}>
+            每一列會各自新增成一家廠商。名稱一樣的要先改名才能寫入，例如「全家（公館店）」。
+            <span className="font-medium text-text">名稱留空的列不會匯入</span>（留在舊資料封存區，標成「不匯入」）；全部留空也可以。
+          </p>
+          {group.rows.map((row) => {
+            const value = names[row.id] ?? row.vendorName ?? "";
+            const dropped = value.trim() === "";
+            const clash = blocker?.rowIds?.includes(row.id) ?? false;
+            return (
+              <label key={row.id} className="grid gap-1 sm:grid-cols-[12rem_1fr_auto] sm:items-center">
+                <span className="text-table text-text">{row.source} 第 {row.rowNumber} 列的名稱</span>
+                <Input
+                  value={value}
+                  maxLength={MAX_NAME_LENGTH}
+                  placeholder="留空＝這列不匯入"
+                  aria-invalid={clash || undefined}
+                  onChange={(e) => onChange({ kind: "separate", names: { ...names, [row.id]: e.target.value } })}
+                />
+                <span className={`text-caption ${clash ? "text-red-fg" : muted}`}>
+                  {dropped ? "這列不匯入" : clash ? "要改名" : ""}
+                </span>
+              </label>
+            );
+          })}
         </div>
       )}
 
@@ -189,18 +202,26 @@ export function DuplicateIntro({
 export default function DuplicateStep({
   groups,
   blockers,
+  error,
+  decisions,
+  onDecisionsChange,
   onSubmit,
   onSkip,
   onBack,
 }: {
   groups: PendingGroup[];
   blockers: GroupBlocker[];
+  /** 上一次送出時伺服器說的原因（這批還沒寫入） */
+  error?: string;
+  /** 群組簽章 → 決定；可能含有已經不在這一頁的組（送出時只送這一頁的） */
+  decisions: Record<string, GroupDecision>;
+  onDecisionsChange: (update: (current: Record<string, GroupDecision>) => Record<string, GroupDecision>) => void;
   onSubmit: (decisions: Record<string, GroupDecision>) => void;
   onSkip: () => void;
   /** 「上一步」回整理結果摘要（不重做已寫入的部分） */
   onBack?: () => void;
 }) {
-  const [decisions, setDecisions] = useState<Record<string, GroupDecision>>({});
+  const setDecisions = onDecisionsChange;
   const decisionOf = (group: PendingGroup): GroupDecision => decisions[group.signature] ?? { kind: "skip" };
   const blockerOf = new Map(blockers.map((b) => [b.signature, b]));
   const incomplete = groups.filter((g) => missingChoice(g, decisionOf(g))).length;
@@ -210,12 +231,18 @@ export default function DuplicateStep({
     <section className="mt-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-title font-semibold text-text">疑似重複的廠商（{groups.length} 組）</h2>
-        <Button onClick={() => setDecisions(separateAll(groups))}>全部當成不同廠商</Button>
+        <Button onClick={() => setDecisions((d) => ({ ...d, ...separateAll(groups) }))}>全部當成不同廠商</Button>
       </div>
       <p className={`mt-1 text-body ${muted}`}>
         每組選「同一家，合併」「不同廠商」或「略過」。不會自動合併；略過的組留在舊資料封存區。
-        按「全部當成不同廠商」時，同名的會先填好不重複的名稱（例如「示範咖啡（2）」），可以再改。
+        按「全部當成不同廠商」時，同名的會先填好不重複的名稱（例如「示範咖啡（2）」），可以再改；名稱留空的列不會匯入。
       </p>
+      {error && (
+        <Callout tone="error" className="mt-4" title="這批還沒有寫入">
+          <p>{error}</p>
+          <p className="mt-1">你選好的決定都還在，修改後再按「寫入」就可以。</p>
+        </Callout>
+      )}
       {blockers.length > 0 && (
         <Callout tone="error" className="mt-4">有 {blockers.length} 組還不能寫入，請看下面紅字修改。這批都還沒有寫入。</Callout>
       )}
@@ -253,7 +280,9 @@ export default function DuplicateStep({
         <Button
           variant="primary"
           disabled={incomplete > 0 || chosen === 0}
-          onClick={() => onSubmit(Object.fromEntries(Object.entries(decisions).filter(([, d]) => d.kind !== "skip")))}
+          onClick={() => onSubmit(Object.fromEntries(groups
+            .map((g) => [g.signature, decisionOf(g)] as const)
+            .filter(([, d]) => d.kind !== "skip")))}
         >
           寫入
         </Button>

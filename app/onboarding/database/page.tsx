@@ -1,3 +1,6 @@
+import { Suspense } from "react";
+
+import { OnboardingSkeleton } from "@/components/onboarding/skeleton";
 import { redirect } from "next/navigation";
 
 import OnboardingShell, { MiniApp, MiniTable, Notice } from "@/components/onboarding/shell";
@@ -9,7 +12,17 @@ import { provisionNotice } from "@/lib/provisioning/messages";
 export const metadata = { title: "建立社團資料庫｜最強一人公關部" };
 
 // 按鈕送到既有的 /api/club/spreadsheet，完成後直接導回這一頁（F3：不經過「/」）（防重複建立、失敗恢復都在那裡和資料庫，D-033 同一套原則）。
-export default async function DatabaseStep(props: PageProps<"/onboarding/database">) {
+// 讀登入者（headers／資料庫）放在頁面自己的 Suspense 裡：onboarding 各步驟之間換頁時，
+// layout 的 Suspense 已經掛著、接不到這一頁，沒有這層會被 Next 判定為 blocking route（12/16 G3）。
+export default function DatabaseStep(props: PageProps<"/onboarding/database">) {
+  return (
+    <Suspense fallback={<OnboardingSkeleton />}>
+      <DatabaseStepContent {...props} />
+    </Suspense>
+  );
+}
+
+async function DatabaseStepContent(props: PageProps<"/onboarding/database">) {
   const [{ user, panel }, params] = await Promise.all([loadOnboarding(), props.searchParams]);
   if (!user) redirect("/onboarding");
   if (user.role !== "pr_lead") redirect("/start");

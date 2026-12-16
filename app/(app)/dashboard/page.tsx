@@ -42,8 +42,9 @@ async function Home() {
   const emptyState = user.clubId && user.role === "pr_lead" ? emptyStateFor({ id: user.id, email: user.email, clubId: user.clubId }) : Promise.resolve(NO_EMPTY_STATE);
   // 今日摘要：跟側邊欄徽章、待辦頁同一次計算（不 await，算好再補上）
   const summary = getRequestTasks().then((t) => (t.status === "ok" ? summaryChips(t.categories) : []));
-  // sessionStorage 的 key 依登入者區分（雜湊，不把 email 或 user id 放到前端）
-  const storageKey = `sponsor-mate:agent-chat:${createHash("sha256").update(user.id).digest("hex").slice(0, 16)}`;
+  // sessionStorage 的 key 依登入者＋社團區分（雜湊，不把 email 或 user id 放到前端）
+  // 加上社團：重設社團後是新的社團，不再還原舊社團的對話和信件卡片（12/16，舊卡片會讀到 404）
+  const storageKey = `sponsor-mate:agent-chat:${createHash("sha256").update(`${user.id}:${user.clubId ?? ""}`).digest("hex").slice(0, 16)}`;
   return (
     <>
       <PageHeader title="首頁" icon={<IconHome />} />

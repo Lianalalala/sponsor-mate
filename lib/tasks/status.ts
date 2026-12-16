@@ -7,6 +7,12 @@ export type DraftStatus = "draft" | "in_review" | "rejected" | "approved" | "sen
 
 export type VendorEventStatus = "unassigned" | "assigned" | DraftStatus;
 
+/**
+ * 信件卡片變成這些狀態時，待辦件數（側邊欄徽章）、「完成設定」清單可能跟著變，畫面要重新讀一次（12/16 G3）。
+ * 待辦頁、首頁 Agent 的信件卡片共用。
+ */
+export const TASK_CHANGING_STATUSES: readonly DraftStatus[] = ["sent", "unknown", "in_review", "rejected", "sending"];
+
 export interface ReviewFact {
   action: "submit" | "approve" | "reject" | "invalidate";
   revision: number;

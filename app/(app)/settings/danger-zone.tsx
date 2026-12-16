@@ -5,7 +5,8 @@ import { startTransition, useActionState, useEffect, useState } from "react";
 
 import { Button, Callout, IconAlert, IconTrash } from "@/components/ui";
 import { Checkbox, ConfirmDialog } from "@/components/ui/client";
-import { authClient } from "@/lib/auth-client";
+import { startRouteProgress } from "@/components/ui/route-progress";
+import { pathAfterDanger } from "@/lib/account/after-danger";
 
 import { deleteAccountAction, resetClubAction, type DangerState } from "./actions";
 
@@ -31,14 +32,13 @@ function useAfterDone(state: DangerState) {
   const router = useRouter();
   useEffect(() => {
     if (!state?.done) return;
-    (async () => {
-      // 重設社團後登出（帳號還在，再登入會從 onboarding 第一步開始）；刪帳號時伺服器已清掉登入 cookie
-      if (state.done === "club_reset") await authClient.signOut().catch(() => undefined);
-      startTransition(() => {
-        router.replace("/");
-        router.refresh();
-      });
-    })();
+    // 重設社團：不登出（Google 帳號還在），直接進 onboarding；刪帳號：伺服器已清掉登入 cookie，回 Landing 頁（12/16 G3）
+    const done = state.done;
+    startRouteProgress();
+    startTransition(() => {
+      router.replace(pathAfterDanger(done));
+      router.refresh();
+    });
   }, [state, router]);
 }
 
@@ -69,7 +69,7 @@ function ResetClub({ clubName, canTrashSpreadsheet }: { clubName: string; canTra
   return (
     <DangerRow
       title="重設社團"
-      description="刪除這個社團在系統裡的所有資料，所有成員都會被移出。完成後回到首頁，再登入會從設定的第一步開始。"
+      description="刪除這個社團在系統裡的所有資料，所有成員都會被移出。完成後直接回到設定的第一步，重新建立社團。"
       action={<Button variant="danger" size="sm" icon={<IconTrash size={14} />} onClick={() => setOpen(true)}>重設社團</Button>}
     >
       <ConfirmDialog

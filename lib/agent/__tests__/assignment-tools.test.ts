@@ -83,6 +83,42 @@ describe("分配工具只產生確認卡、不寫入（D-038）", () => {
   });
 });
 
+describe("list_members：只讀的成員名單", () => {
+  it("列出名字、Email、角色，標出使用者本人；沒有寫入", async () => {
+    const { call, cards, writes } = setup();
+    const r = await call("list_members", {});
+    assert.equal(r.total, 3);
+    assert.deepEqual(r.members, [
+      { name: "陳小華", email: LEAD, role: "公關長", isMe: true },
+      { name: "王小明", email: "wang@example.invalid", role: "組員", isMe: false },
+      { name: "林小美", email: "lin@example.invalid", role: "組員", isMe: false },
+    ]);
+    assert.equal(cards.length, 0);
+    assert.deepEqual(writes, []);
+  });
+
+  it("「我」對應目前使用者（email 大小寫不同也算）", async () => {
+    const tools = assignmentTools({
+      actorEmail: "WANG@Example.invalid",
+      loadEvents: async () => [], loadVendors: async () => [], listAssignments: async () => [],
+      listMembers: async () => members,
+    }, []);
+    const r = await (tools.list_members.execute as unknown as (i: unknown, o: unknown) => Promise<{ members: { name: string; isMe: boolean }[] }>)({}, { toolCallId: "t1", messages: [] });
+    assert.deepEqual(r.members.filter((m) => m.isMe).map((m) => m.name), ["王小明"]);
+  });
+
+  it("「把廠商除以三，分給我跟兩個組員」：用名單裡的人 → 平均分配確認卡（三人），沒有寫入", async () => {
+    const { call, cards, writes } = setup();
+    const r = await call("suggest_assignment", { eventId: "E-0001", assignees: ["我自己", "wang@example.invalid", "lin@example.invalid"] });
+    assert.match(String(r.status), /確認卡/);
+    // 可分配：V-0001、V-0002、V-0004、V-0005（V-0003 停止聯絡）→ 2／1／1
+    assert.deepEqual(cards[0].groups.map((g) => [g.assigneeEmail, g.vendors.length]), [
+      [LEAD, 2], ["wang@example.invalid", 1], ["lin@example.invalid", 1],
+    ]);
+    assert.deepEqual(writes, []);
+  });
+});
+
 describe("resolveMember", () => {
   it("email、名字、「我自己」都找得到；模糊時回傳 null", () => {
     assert.equal(resolveMember(members, "WANG@example.invalid", LEAD)?.name, "王小明");

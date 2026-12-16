@@ -1,6 +1,6 @@
 // 只讀的診斷程式（12/16，GOAL-FIX F1）：查 migration 有沒有跑、匯入批次最近幾筆的狀態。
 // 保護：
-// - 只在 Neon dev（ep-tiny-resonance-bb7h0m6w，見 scripts/dev-reset-seeded-club.ts）執行
+// - 只在 .env.local 的 DEV_DB_ENDPOINT 指定的開發用 Neon branch 執行（見 lib/db/dev-endpoint.ts）
 // - 整段包在 BEGIN READ ONLY … ROLLBACK 裡，只有 SELECT
 // - 不印連線字串、email、token、試算表 ID 或試算表內容
 //
@@ -8,12 +8,15 @@
 
 import pg from "pg";
 
-const DEV_ENDPOINT = "ep-tiny-resonance-bb7h0m6w";
+import { checkDevEndpoint, DEV_ENDPOINT_MESSAGES } from "../lib/db/dev-endpoint.ts";
+
 const url = process.env.DATABASE_URL ?? "";
-if (!url.includes(DEV_ENDPOINT)) {
-  console.error("DATABASE_URL 不是 Neon dev，停止。");
+const guard = checkDevEndpoint(url, process.env.DEV_DB_ENDPOINT);
+if (!guard.ok) {
+  console.error(DEV_ENDPOINT_MESSAGES[guard.reason]);
   process.exit(1);
 }
+console.log(`連線的開發 branch endpoint：${guard.endpoint}`);
 
 const client = new pg.Client({ connectionString: url });
 await client.connect();

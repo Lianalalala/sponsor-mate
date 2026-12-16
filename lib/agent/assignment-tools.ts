@@ -1,4 +1,4 @@
-// 首頁 Agent 的分配工具（M7）：propose_assignment、suggest_assignment。
+// 首頁 Agent 的分配工具（M7）：list_members（只讀）、propose_assignment、suggest_assignment。
 // 兩個工具都只「讀資料＋產生確認卡」，不寫入（D-038）；公關長按「確認分配」時，
 // 卡片才呼叫 /api/assignments，由伺服器用最新資料再檢查一次後寫入。
 // 平均分配的計算是 lib/assignments/split.ts 的純函式，不交給 AI。
@@ -60,6 +60,24 @@ export function assignmentTools(deps: AssignmentToolDeps, cards: AssignmentCard[
   }
 
   return {
+    list_members: tool({
+      description:
+        "列出社團目前的成員名單（只讀）：名字、Email、角色（公關長／組員）、是不是使用者本人（isMe）。" +
+        "使用者要把廠商分給「我跟兩個組員」「大家」「某某人」之類時，先用這個工具查有哪些人，再用 propose_assignment 或 suggest_assignment。" +
+        "這個工具不會新增、移除或修改任何成員。",
+      inputSchema: jsonSchema<Record<string, never>>({ type: "object", properties: {}, additionalProperties: false }),
+      execute: async () => {
+        const me = deps.actorEmail.trim().toLowerCase();
+        const members = await deps.listMembers();
+        return {
+          total: members.length,
+          members: members.map((m) => ({
+            name: m.name, email: m.email, role: m.role === "pr_lead" ? "公關長" : "組員", isMe: m.email.toLowerCase() === me,
+          })),
+        };
+      },
+    }),
+
     propose_assignment: tool({
       description:
         "使用者要把指定的廠商分配給某位成員（含公關長自己）時使用，例如「把示範咖啡、範例文具分給王小明」。分配以活動為單位。" +

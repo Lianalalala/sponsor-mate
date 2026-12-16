@@ -5,13 +5,15 @@ import type { AssignmentCard } from "@/lib/agent/assignment-tools";
 import type { DraftCardData } from "@/lib/agent/cards";
 import { evenSplit } from "@/lib/assignments/split";
 import { buildVendorRows, type VendorInfo } from "@/lib/assignments/vendor-rows";
+import { classifyRows, prepareSource } from "@/lib/import/classify";
 import type { ColumnProposal } from "@/lib/import/column-map";
 import type { ImportHistoryRow } from "@/lib/import/history";
 import { computeTasks, taskBadge, type TaskInput } from "@/lib/tasks/compute";
 import type { DraftStatus } from "@/lib/tasks/status";
 import { summaryChips } from "@/lib/tasks/summary";
+import { washVendorRow } from "@/lib/import/vendor-row";
 
-import type { AnalyzedSheet } from "../../(app)/import/import-client";
+import type { AnalyzedSheet, PendingGroup } from "../../(app)/import/import-client";
 
 export const CLUB = "示範社團";
 
@@ -192,6 +194,30 @@ export const SHEET: AnalyzedSheet = {
 export const SHEET_113: AnalyzedSheet = { ...SHEET, sheetName: "113 學年", source: "歷屆廠商名單.xlsx・113 學年", rows: SHEET.rows.slice(0, 87) };
 /** 範例分頁：預設不勾 */
 export const SHEET_EXAMPLE: AnalyzedSheet = { ...SHEET, sheetName: "example", source: "歷屆廠商名單.xlsx・example", rows: SHEET.rows.slice(0, 2) };
+
+/**
+ * 疑似重複頁的示範組：用真正的分組規則（classifyRows）算。
+ * 「合作廠商」分頁的甜點盒配上了示範設計的 Email（並排兩張表、欄位對錯的情形）→ 自成一組「Email 相同、名稱不同」，
+ * 不會跟其他甜點盒、青丘烘焙串成一大組。
+ */
+function demoCandidates(source: string, prefix: string, rows: string[][]) {
+  const prepared = prepareSource(source, ["c0", "c1"], rows);
+  return prepared.rows.map((row) => ({ ...washVendorRow(row, { c0: "廠商名稱", c1: "Email" }, null), id: `${prefix}-${row.id}` }));
+}
+const DUP_ROWS = [
+  ...demoCandidates("歷屆廠商名單.xlsx・總表", "S1", [
+    ["示範設計", "service@design.example.com"],
+    ["青丘烘焙", "hello@qingqiu.example.com"],
+    ["青丘烘焙", "order@qingqiu.example.com"],
+  ]),
+  ...demoCandidates("歷屆廠商名單.xlsx・合作廠商", "S2", [
+    ["甜點盒", "service@design.example.com"],
+  ]),
+];
+export const DUP_GROUPS: PendingGroup[] = classifyRows(DUP_ROWS, []).groups.map((group) => ({
+  ...group,
+  rows: group.rowIds.map((id) => DUP_ROWS.find((row) => row.id === id)!),
+}));
 
 export const IMPORT_HISTORY: ImportHistoryRow[] = [
   { batchId: "b3", createdAt: "12/15 14:32", source: "歷屆廠商名單.xlsx・112 學年", requester: "王小明", rows: "396", created: "128", archived: "41", status: "import_running" },

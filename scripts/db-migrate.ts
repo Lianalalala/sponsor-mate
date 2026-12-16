@@ -5,12 +5,14 @@
 //   npm run db:migrate -- --apply   真的執行
 //
 // 執行前先確認 .env.local 的 DATABASE_URL 指向哪個 Neon branch（本機開發用 dev，不是正式環境的 main）。
+// 腳本會先印出連到的 endpoint 名稱；.env.local 有設 DEV_DB_ENDPOINT 時，--apply 只在相符時才執行。
 // 這個腳本不會印出連線字串、密碼或任何資料內容，只印表名、欄位名和建表 SQL。
 
 import { getMigrations } from "better-auth/db/migration";
 import { Migrator } from "kysely/migration";
 
 import { buildAuthOptions } from "../lib/auth.ts";
+import { checkDevEndpoint, DEV_ENDPOINT_MESSAGES, neonEndpointOf } from "../lib/db/dev-endpoint.ts";
 import { createDb, isDatabaseConfigured } from "../lib/db/index.ts";
 import { migrationSql } from "../lib/db/migration-sql.ts";
 import { migrations } from "../lib/db/migrations.ts";
@@ -20,6 +22,18 @@ const apply = process.argv.includes("--apply");
 if (!isDatabaseConfigured()) {
   console.error("找不到 DATABASE_URL。請確認 .env.local 有設定，並用 npm run db:migrate 執行。");
   process.exit(1);
+}
+
+const devHint = process.env.DEV_DB_ENDPOINT;
+console.log(`目標資料庫 endpoint：${neonEndpointOf(process.env.DATABASE_URL as string) ?? "（不是 Neon）"}`);
+if (apply && devHint?.trim()) {
+  const guard = checkDevEndpoint(process.env.DATABASE_URL as string, devHint);
+  if (!guard.ok) {
+    console.error(DEV_ENDPOINT_MESSAGES[guard.reason]);
+    process.exit(1);
+  }
+} else if (apply) {
+  console.log("提醒：沒有設定 DEV_DB_ENDPOINT，請自己確認上面的 endpoint 是開發用 branch，不是 main。");
 }
 
 const db = createDb(process.env.DATABASE_URL as string);
@@ -76,7 +90,7 @@ try {
 
     console.log("我們自己的表：");
     if (process.exitCode) {
-      // 上面已說明原因，不列出、不執行
+      console.log("- 這次不列出、也不執行（原因見上面）");
     } else if (pending.length === 0) {
       console.log("- 已是最新，不用改");
     } else {

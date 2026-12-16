@@ -8,6 +8,9 @@ import type { DuplicateGroup } from "./classify.ts";
 import type { GroupDecision } from "./vendor-plan.ts";
 import type { VendorCandidate } from "./vendor-row.ts";
 
+/** 「不同廠商」改的名稱上限（伺服器 lib/import/commit.ts 用同一個數字檢查）；空白＝這列不匯入 */
+export const MAX_NAME_LENGTH = 300;
+
 export type GroupWithRows = Pick<DuplicateGroup, "signature" | "existing"> & {
   rows: Pick<VendorCandidate, "id" | "vendorName">[];
 };

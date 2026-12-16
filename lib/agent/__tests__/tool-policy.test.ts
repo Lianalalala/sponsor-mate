@@ -10,6 +10,15 @@ describe("首頁 Agent 的工具清單（依角色）", () => {
       assert.ok(!(toolNamesFor("member") as readonly string[]).includes(name), name);
     }
   });
+  it("成員名單（含 Email）只給公關長", () => {
+    assert.ok((toolNamesFor("pr_lead") as readonly string[]).includes("list_members"));
+    assert.ok(!(toolNamesFor("member") as readonly string[]).includes("list_members"));
+  });
+  it("system prompt 要求回答不列出 V-0001、E-0001 這類內部編號，分配時用 list_members", () => {
+    const source = readFileSync(new URL("../chat.ts", import.meta.url), "utf8");
+    assert.match(source, /回答裡絕對不要出現系統內部編號/);
+    assert.match(source, /不要請使用者提供 Email/);
+  });
   it("公關長有分配工具", () => {
     assert.ok((toolNamesFor("pr_lead") as readonly string[]).includes("propose_assignment"));
     assert.ok((toolNamesFor("pr_lead") as readonly string[]).includes("suggest_assignment"));

@@ -1,4 +1,5 @@
 import BrandLogo from "@/app/components/brand-logo";
+import { RouteLoadingMark } from "@/components/ui/route-progress";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /**
@@ -9,6 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 export function OnboardingSkeleton({ label = "正在載入下一步" }: { label?: string }) {
   return (
     <main role="status" aria-label={label} className="min-h-screen bg-surface text-text">
+      {/* 骨架還在，換頁進度條就不跑完（12/16 G3） */}
+      <RouteLoadingMark />
       <div className="h-0.5 bg-subtle" aria-hidden="true" />
       <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
         <div className="flex justify-center"><BrandLogo /></div>

@@ -10,6 +10,7 @@ describe("Agent 的工具步驟文字", () => {
   });
   it("完成：只顯示工具結果的數字", () => {
     assert.equal(doneLabel("list_vendors", { total: 32, vendors: [] }), "查詢廠商名單（32 家）");
+    assert.equal(doneLabel("list_members", { total: 3, members: [] }), "查詢成員名單（3 人）");
     assert.equal(doneLabel("list_events", { events: [{}, {}] }), "查詢活動紀錄（2 個）");
     assert.equal(doneLabel("list_events", { events: [], note: "x" }), "查詢活動紀錄（還沒有活動）");
     assert.equal(doneLabel("write_invitations", [{ result: "寫好了，已顯示成卡片" }, { result: "寫信失敗" }]), "擬好 1 封邀約信");

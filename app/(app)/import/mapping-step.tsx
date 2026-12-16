@@ -108,7 +108,7 @@ function Preview({ sheet, map }: { sheet: AnalyzedSheet; map: SimpleMap }) {
     <figure className="mt-4 rounded-card border border-dashed border-border-strong bg-surface px-4 py-3">
       <figcaption className="flex flex-wrap items-baseline gap-x-2 text-table">
         <span className="font-medium text-text">預覽：前 {rows.length} 列會這樣寫進廠商名單</span>
-        <span className="text-caption text-text-faint">只是示意，還沒有寫入</span>
+        <span className="text-caption text-text-faint">寫入預覽</span>
       </figcaption>
       <Table className="mt-2 bg-canvas">
         <THead>

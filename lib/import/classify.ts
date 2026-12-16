@@ -2,7 +2,7 @@
 //
 // - 空白列、完全相同的列：程式自動去除，記下去除了幾列
 // - 缺廠商名稱 → 不匯入（留在舊資料封存區，不算待處理）
-// - 疑似重複（同名、同 Email、名稱互相包含；匯入資料彼此之間，以及跟廠商名單既有廠商）→ 疑似重複頁，由公關長決定
+// - 疑似重複（同名或名稱互相包含；同 Email 但名稱不同的另成一組；匯入資料彼此之間，以及跟廠商名單既有廠商）→ 疑似重複頁，由公關長決定
 // - 其他有廠商名稱的列 → 直接寫進廠商名單
 //
 // 疑似重複組依難易度分三區（D-023 經 D-041 修改）：
@@ -210,10 +210,19 @@ function groupConflicts(rows: VendorCandidate[], existing: ImportExistingVendor[
   return conflicts;
 }
 
-function evidenceOf(rows: VendorCandidate[], existing: ImportExistingVendor[]): string[] {
+/** 分組的理由：name＝名稱相同或互相包含；email＝Email 相同但名稱不同（各自成一組，不跟名稱相似的組串在一起） */
+export type GroupReason = "name" | "email";
+
+function evidenceOf(rows: VendorCandidate[], existing: ImportExistingVendor[], reason: GroupReason): string[] {
   const names = [...new Set([...existing.map((v) => v.name), ...rows.map((r) => r.vendorName ?? "")].map((n) => n.trim()).filter(Boolean))];
   const keys = new Set(names.map(vendorNameKey));
   const emails = [...new Set([...existing.map((v) => v.email), ...rows.map((r) => r.email)].filter((e): e is string => Boolean(e)))];
+  if (reason === "email") {
+    const evidence = [`Email 相同、名稱不同（${emails[0] ?? ""}；${names.join("／")}）`];
+    for (const vendor of existing) evidence.push(`廠商名單已有「${vendor.name}」（${vendor.id}）`);
+    evidence.push("可能是同一家用了不同名稱，也可能是原始資料填錯（例如同一列並排了兩張表，名稱和 Email 來自不同廠商）");
+    return evidence;
+  }
   const evidence = [keys.size === 1 ? `名稱相同（${names[0]}）` : `名稱相似（${names.join("／")}）`];
   const emailCount = [...existing, ...rows].filter((m) => m.email).length;
   if (emails.length === 1 && emailCount > 1) evidence.push(`Email 相同（${emails[0]}）`);
@@ -223,16 +232,11 @@ function evidenceOf(rows: VendorCandidate[], existing: ImportExistingVendor[]): 
   return evidence;
 }
 
-/**
- * 分類：直接寫入／疑似重複／缺廠商名稱。
- * 疑似重複的比對包括匯入資料彼此之間，以及跟廠商名單既有廠商；既有廠商彼此不比（不會被匯入合併在一起）。
- */
-export function classifyRows(rows: VendorCandidate[], existing: ImportExistingVendor[]): Classification {
-  const noName = rows.filter((row) => !row.vendorName);
-  const named = rows.filter((row) => row.vendorName);
-  // 節點：0..named-1 是匯入的列，之後是既有廠商
-  const total = named.length + existing.length;
-  const parent = Array.from({ length: total }, (_, i) => i);
+const emailKey = (email: string | null | undefined) => (email ? email.trim().toLowerCase() : "");
+const namesLinked = (a: string, b: string) => looksLikeSameVendor({ vendorName: a, email: null }, { vendorName: b, email: null });
+
+function unionFind(size: number) {
+  const parent = Array.from({ length: size }, (_, i) => i);
   const find = (i: number): number => {
     while (parent[i] !== i) {
       parent[i] = parent[parent[i]];
@@ -243,30 +247,80 @@ export function classifyRows(rows: VendorCandidate[], existing: ImportExistingVe
   const union = (a: number, b: number) => {
     parent[find(b)] = find(a);
   };
-  const asInput = (row: VendorCandidate) => ({ vendorName: row.vendorName, email: row.email });
-  for (let i = 0; i < named.length; i++) {
-    for (let j = i + 1; j < named.length; j++) {
-      if (looksLikeSameVendor(asInput(named[i]), asInput(named[j]))) union(i, j);
+  return { find, union };
+}
+
+/**
+ * 分類：直接寫入／疑似重複／缺廠商名稱。
+ * 疑似重複的比對包括匯入資料彼此之間，以及跟廠商名單既有廠商；既有廠商彼此不比（不會被匯入合併在一起）。
+ *
+ * 分組不能「串」（12/16 回報：YCCT、tonymoly、Butybox 被併成一組 5 列）：以前同名、同 Email 都直接 union，
+ * 一列「名稱是 A、Email 是 B 的」就會把 A 組和 B 組接起來，再接下一家。現在分兩種組：
+ *   1. Email 相同、名稱卻對不上的列（同一個 Email 底下有兩種以上的名稱）→ 這幾列自己一組（理由：Email 相同、名稱不同），
+ *      不再參加名稱比對，所以不會把兩邊的名稱組串起來
+ *   2. 其他列只用名稱比對（同名或名稱互相包含）分組；同名不同 Email 仍在同一組（B／C 區）
+ */
+export function classifyRows(rows: VendorCandidate[], existing: ImportExistingVendor[]): Classification {
+  const noName = rows.filter((row) => !row.vendorName);
+  const named = rows.filter((row) => row.vendorName);
+  // 節點：0..named-1 是匯入的列，之後是既有廠商
+  const total = named.length + existing.length;
+  const isRow = (i: number) => i < named.length;
+  const nameOf = (i: number) => (isRow(i) ? named[i].vendorName! : existing[i - named.length].name);
+  const emailOf = (i: number) => emailKey(isRow(i) ? named[i].email : existing[i - named.length].email);
+  /** 既有廠商彼此不比 */
+  const comparable = (i: number, j: number) => isRow(i) || isRow(j);
+
+  // 1. 同一個 Email 底下名稱對不上的：這些節點另外成一組
+  const byEmail = new Map<string, number[]>();
+  for (let i = 0; i < total; i++) {
+    const key = emailOf(i);
+    if (key) byEmail.set(key, [...(byEmail.get(key) ?? []), i]);
+  }
+  const emailGroupOf = new Map<number, string>();
+  for (const [key, nodes] of byEmail) {
+    if (nodes.length < 2 || !nodes.some(isRow)) continue;
+    const local = unionFind(nodes.length);
+    for (let a = 0; a < nodes.length; a++) {
+      for (let b = a + 1; b < nodes.length; b++) {
+        if (comparable(nodes[a], nodes[b]) && namesLinked(nameOf(nodes[a]), nameOf(nodes[b]))) local.union(a, b);
+      }
     }
-    existing.forEach((vendor, k) => {
-      if (looksLikeSameVendor(asInput(named[i]), { vendorName: vendor.name, email: vendor.email })) union(i, named.length + k);
-    });
+    const nameClusters = new Set(nodes.map((_, a) => local.find(a)));
+    if (nameClusters.size > 1) nodes.forEach((node) => emailGroupOf.set(node, key));
+  }
+
+  // 2. 分組：Email 組照 Email 接；其他節點只用名稱接
+  const uf = unionFind(total);
+  const firstOfEmail = new Map<string, number>();
+  for (const [node, key] of emailGroupOf) {
+    const first = firstOfEmail.get(key);
+    if (first === undefined) firstOfEmail.set(key, node);
+    else uf.union(first, node);
+  }
+  for (let i = 0; i < named.length; i++) {
+    if (emailGroupOf.has(i)) continue;
+    for (let j = i + 1; j < total; j++) {
+      if (emailGroupOf.has(j)) continue;
+      if (namesLinked(nameOf(i), nameOf(j))) uf.union(i, j);
+    }
   }
 
   const members = new Map<number, number[]>();
-  for (let i = 0; i < total; i++) members.set(find(i), [...(members.get(find(i)) ?? []), i]);
+  for (let i = 0; i < total; i++) members.set(uf.find(i), [...(members.get(uf.find(i)) ?? []), i]);
 
   const direct: VendorCandidate[] = [];
   const groups: DuplicateGroup[] = [];
   const grouped = new Set<number>();
   // 依第一列出現的順序編號
   const ordered = [...members.values()]
-    .filter((list) => list.length > 1 && list.some((i) => i < named.length))
+    .filter((list) => list.length > 1 && list.some(isRow))
     .sort((a, b) => Math.min(...a) - Math.min(...b));
   for (const list of ordered) {
-    const groupRows = list.filter((i) => i < named.length).map((i) => named[i]);
-    const groupExisting = list.filter((i) => i >= named.length).map((i) => existing[i - named.length]);
+    const groupRows = list.filter(isRow).map((i) => named[i]);
+    const groupExisting = list.filter((i) => !isRow(i)).map((i) => existing[i - named.length]);
     list.forEach((i) => grouped.add(i));
+    const reason: GroupReason = emailGroupOf.has(list[0]) ? "email" : "name";
     const keys = new Set([...groupRows.map((r) => vendorNameKey(r.vendorName!)), ...groupExisting.map((v) => vendorNameKey(v.name))]);
     const sameName = keys.size === 1 && groupExisting.length <= 1;
     const conflicts = groupConflicts(groupRows, groupExisting, sameName ? "B" : "C");
@@ -277,7 +331,7 @@ export function classifyRows(rows: VendorCandidate[], existing: ImportExistingVe
       zone,
       rowIds: groupRows.map((r) => r.id),
       existing: groupExisting,
-      evidence: evidenceOf(groupRows, groupExisting),
+      evidence: evidenceOf(groupRows, groupExisting, reason),
       conflicts,
     });
   }

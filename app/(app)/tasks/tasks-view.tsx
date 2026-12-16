@@ -10,6 +10,7 @@ import {
 import type { DraftCardData } from "@/lib/agent/cards";
 import { draftRequest } from "@/lib/tasks/ask";
 import type { TaskCategory, TaskItem } from "@/lib/tasks/compute";
+import { TASK_CHANGING_STATUSES } from "@/lib/tasks/status";
 
 // 待辦清單（版面參考 Attio 的 Tasks：分組清單、每列右邊是操作按鈕）。0 筆的類別收起來。
 
@@ -133,7 +134,7 @@ function Row({ kind, item, onChanged }: { kind: TaskCategory["key"]; item: TaskI
       {error && <Callout tone="error" className="mt-2">{error}</Callout>}
       {card && (
         <ul className="mt-2">
-          <DraftCard draft={card} onChanged={(status) => { if (["sent", "unknown", "in_review", "rejected", "sending"].includes(status)) onChanged(); }} />
+          <DraftCard draft={card} onChanged={(status) => { if (TASK_CHANGING_STATUSES.includes(status)) onChanged(); }} />
         </ul>
       )}
     </li>

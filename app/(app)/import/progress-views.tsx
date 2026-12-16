@@ -136,12 +136,14 @@ export interface ResultNumbers {
   /** 舊版匯入留下、這次沒處理到的列（只有補寫時才有） */
   legacyRows: number;
   noNameRows: number;
+  /** 疑似重複頁選「不同廠商」時名稱留空、選擇不匯入的列 */
+  droppedRows: number;
   exactDuplicates: number;
 }
 
 /** 寫進廠商名單的列＋留在封存區的列＋去除的重複列＝總列數 */
 export function resultBalanced(n: ResultNumbers): boolean {
-  return n.writtenRows + n.duplicateRows + n.failedRows + n.legacyRows + n.noNameRows + n.exactDuplicates === n.totalRows;
+  return n.writtenRows + n.duplicateRows + n.failedRows + n.legacyRows + n.noNameRows + n.droppedRows + n.exactDuplicates === n.totalRows;
 }
 
 export function ResultView({
@@ -162,7 +164,7 @@ export function ResultView({
       <section role="alert" className={`mt-5 ${alertBox}`}>
         <p className="font-medium">匯入結果的列數對不上</p>
         <p className="mt-1">
-          寫進廠商名單 {n.writtenRows} 列＋留在舊資料封存區 {n.duplicateRows + n.failedRows + n.legacyRows + n.noNameRows} 列＋去除的重複 {n.exactDuplicates} 列，
+          寫進廠商名單 {n.writtenRows} 列＋留在舊資料封存區 {n.duplicateRows + n.failedRows + n.legacyRows + n.noNameRows + n.droppedRows} 列＋去除的重複 {n.exactDuplicates} 列，
           不等於總共 {n.totalRows} 列。請不要重新匯入同一份檔案，先聯絡專案開發者核對。
         </p>
         <Link href="/dashboard" className={`mt-3 inline-block ${textLink}`}>回首頁</Link>
@@ -174,10 +176,11 @@ export function ResultView({
     n.duplicateRows > 0 && `有 ${n.duplicateRows} 列是疑似重複，還在等你決定`,
     n.failedRows > 0 && `有 ${n.failedRows} 列整理失敗`,
     n.noNameRows > 0 && `有 ${n.noNameRows} 列缺廠商名稱`,
+    n.droppedRows > 0 && `有 ${n.droppedRows} 列你選擇不匯入`,
     n.exactDuplicates > 0 && `有 ${n.exactDuplicates} 列跟其他列完全相同，已去除`,
     n.legacyRows > 0 && `有 ${n.legacyRows} 列舊版匯入的資料還沒處理`,
   ].filter(Boolean) as string[];
-  const archived = n.duplicateRows + n.failedRows + n.legacyRows + n.noNameRows + n.exactDuplicates;
+  const archived = n.duplicateRows + n.failedRows + n.legacyRows + n.noNameRows + n.droppedRows + n.exactDuplicates;
 
   return (
     <section className="mt-5 rounded-card border border-border bg-canvas px-5 py-5">
@@ -228,6 +231,7 @@ export function ResultView({
               )}
               {n.legacyRows > 0 && <li>舊版匯入、還沒處理：{n.legacyRows} 列</li>}
               {n.noNameRows > 0 && <li>缺廠商名稱，無法匯入：{n.noNameRows} 列</li>}
+              {n.droppedRows > 0 && <li>名稱留空、選擇不匯入：{n.droppedRows} 列</li>}
               {n.exactDuplicates > 0 && <li>程式自動去除完全相同的列：{n.exactDuplicates} 列</li>}
             </ul>
           </div>

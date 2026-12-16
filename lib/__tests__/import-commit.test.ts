@@ -175,7 +175,7 @@ describe("匯入寫入：上傳（第 3 步）", () => {
     assert.equal(tables.staging.length - 2, 5);
     assert.deepEqual(res.summary, {
       totalRows: 6, vendorsCreated: 2, vendorsUpdated: 0, writtenRows: 2, noContact: 0, stopContact: 1,
-      duplicateGroups: 1, duplicateRows: 2, failedRows: 0, noNameRows: 1, exactDuplicates: 1,
+      duplicateGroups: 1, duplicateRows: 2, failedRows: 0, noNameRows: 1, droppedRows: 0, exactDuplicates: 1,
     });
     const stop = tables.vendors.find((row) => row[1] === "萊爾富")!;
     assert.equal(stop[VENDOR_COLUMNS.indexOf("廠商主動要求停止聯絡")], "是");
@@ -311,6 +311,65 @@ describe("匯入寫入：從舊資料封存區補寫", () => {
     }), deps(sheet.client, fakeStore(undefined, { mappings }).store)));
     assert.equal(res.code, "blocked");
     assert.equal(res.blockers[0].rowIds.length, 2);
+    assert.deepEqual(sheet.writes, []);
+  });
+
+  // 12/16 下午回報：疑似重複全部決定後送出得到 400「資料格式不正確，或超過一次 500 列的上限」。
+  // 原因：選「不同廠商」時把名稱清空（想要不匯入那列），解析請求時名稱必須 1～100 字，整個請求被當成格式錯誤。
+  it("重現 400：不同廠商、名稱留空＝這列不匯入；另一列照常新增，驗算對得上", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const signature = [`${BATCH}-R4`, `${BATCH}-R5`].sort().join(",") + ",|";
+    const res = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"],
+      decisions: { [signature]: { kind: "separate", names: { [`${BATCH}-R5`]: "  " } } },
+    }), deps(sheet.client, fakeStore(undefined, { mappings }).store)));
+    assert.equal(res.status, 200, JSON.stringify(res));
+    assert.equal(tables.vendors.filter((row) => row[1] === "青丘烘焙").length, 1);
+    const status = (suffix: string) => tables.staging.find((row) => String(row[col("暫存ID")]).endsWith(suffix))!;
+    assert.equal(status("-R4")[col("確認狀態")], "已寫入");
+    assert.equal(status("-R5")[col("確認狀態")], "不匯入");
+    assert.equal(status("-R5")[col("待確認原因")], "公關長選擇不匯入");
+    assert.equal(res.summary.writtenRows, 1);
+    assert.equal(res.summary.droppedRows, 1);
+    assert.equal(res.summary.duplicateRows, 0);
+  });
+
+  it("不同廠商、全部名稱留空也可以：不新增廠商，封存區兩列都標不匯入", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const vendorsBefore = tables.vendors.length;
+    const signature = [`${BATCH}-R4`, `${BATCH}-R5`].sort().join(",") + ",|";
+    const res = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"],
+      decisions: { [signature]: { kind: "separate", names: { [`${BATCH}-R4`]: "", [`${BATCH}-R5`]: "" } } },
+    }), deps(sheet.client, fakeStore(undefined, { mappings }).store)));
+    assert.equal(res.status, 200, JSON.stringify(res));
+    assert.equal(tables.vendors.length, vendorsBefore);
+    assert.deepEqual(sheet.writes, ["update staging"]);
+    assert.equal(res.summary.droppedRows, 2);
+    assert.equal(res.summary.vendorsCreated, 0);
+  });
+
+  it("格式不對時回傳具體原因（不再一律說「或超過 500 列」）", async () => {
+    const { tables, mappings } = await afterUpload();
+    const sheet = fakeSheet(tables);
+    const { store, log } = fakeStore(undefined, { mappings });
+    const signature = [`${BATCH}-R4`, `${BATCH}-R5`].sort().join(",") + ",|";
+    const long = await result(await handleImportCommit(post({
+      mode: "staging", batchId: "IMP-20261213-160000", include: ["duplicate"],
+      decisions: { [signature]: { kind: "separate", names: { [`${BATCH}-R5`]: "名".repeat(301) } } },
+    }), deps(sheet.client, store)));
+    assert.equal(long.status, 400);
+    assert.match(long.message, /最多 300 個字/u);
+    assert.match(long.message, /決定都還在/u);
+    const badBatch = await result(await handleImportCommit(post({ mode: "staging", batchId: "IMP-x", include: ["duplicate"] }), deps(sheet.client, store)));
+    assert.match(badBatch.message, /批次編號/u);
+    const many = uploadBody();
+    many.rows = Array.from({ length: 501 }, (_, i) => ({ ...many.rows[0], id: `R${i + 2}`, rowNumber: i + 2 }));
+    const tooMany = await result(await handleImportCommit(post(many), deps(sheet.client, store)));
+    assert.match(tooMany.message, /這一批有 501 列/u);
+    assert.deepEqual(log, []);
     assert.deepEqual(sheet.writes, []);
   });
 

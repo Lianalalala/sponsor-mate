@@ -57,8 +57,10 @@ type View =
   | { kind: "wait"; title: string; firstStep: "讀取檔案" | "讀取暫存資料"; phase: WaitPhase; progress: WaitProgress; eta: string | null; write: WriteProgress | null }
   | { kind: "washFailed"; failed: { index: number; first: number; last: number; source: string }[]; doneRows: number }
   | { kind: "dupIntro"; groups: PendingGroup[]; written: number | null }
-  | { kind: "dup"; groups: PendingGroup[]; blockers: GroupBlocker[] }
-  | { kind: "writing" }
+  /** error：送出後伺服器說「這批還沒寫入」的原因（例如格式不對）；決定都還在，可以改了再送 */
+  | { kind: "dup"; groups: PendingGroup[]; blockers: GroupBlocker[]; error?: string }
+  /** step：處理中時步驟條停在哪一步；沒給就停在上一個畫面的步驟 */
+  | { kind: "writing"; step?: number }
   | { kind: "result"; numbers: ResultNumbers; label: string }
   | { kind: "problem"; message: string; tone: "error" | "warning" };
 
@@ -87,7 +89,7 @@ interface Flow {
 
 const ZERO: ImportSummary = {
   totalRows: 0, vendorsCreated: 0, vendorsUpdated: 0, writtenRows: 0, noContact: 0, stopContact: 0,
-  duplicateGroups: 0, duplicateRows: 0, failedRows: 0, noNameRows: 0, exactDuplicates: 0,
+  duplicateGroups: 0, duplicateRows: 0, failedRows: 0, noNameRows: 0, droppedRows: 0, exactDuplicates: 0,
 };
 const sum = (summaries: ImportSummary[]) =>
   summaries.reduce((acc, s) => Object.fromEntries(Object.keys(acc).map((k) => [k, acc[k as keyof ImportSummary] + s[k as keyof ImportSummary]])) as unknown as ImportSummary, ZERO);
@@ -101,14 +103,16 @@ function stepsFor(withDuplicates: boolean) {
   ];
 }
 
-function stepOf(view: View, withDuplicates: boolean): number {
+/** 這個畫面在步驟條的第幾步；處理中（沒指定）和出錯的畫面回傳 null＝停在上一個畫面的步驟 */
+function stepOf(view: View, withDuplicates: boolean): number | null {
   switch (view.kind) {
     case "pick": return 0;
     case "mapping": return 1;
-    case "wait": case "writing": case "washFailed": return 2;
+    case "wait": case "washFailed": return 2;
     case "dupIntro": case "dup": return 3;
     case "result": return withDuplicates ? 4 : 3;
-    default: return 0;
+    case "writing": return view.step ?? null;
+    case "problem": return null;
   }
 }
 
@@ -152,6 +156,16 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
   /** 整理中按了「取消」 */
   const cancelled = useRef(false);
   const [withDuplicates, setWithDuplicates] = useState(false);
+  /**
+   * 疑似重複頁的決定（群組簽章 → 決定）。放在這裡而不是疑似重複頁裡面：送出失敗、回到開頭再從上方提示進來，
+   * 同一組（簽章相同）的決定都還在，不用全部重選。寫入成功的組才清掉。
+   */
+  const [dupDecisions, setDupDecisions] = useState<Record<string, GroupDecision>>({});
+  /** 步驟條：處理中、出錯的畫面停在上一個畫面的步驟（React 的「依前一次 render 調整 state」寫法） */
+  const [lastStep, setLastStep] = useState(0);
+  const viewStep = stepOf(view, withDuplicates);
+  if (viewStep !== null && viewStep !== lastStep) setLastStep(viewStep);
+  const currentStep = viewStep ?? lastStep;
 
   /** 批次編號用時間做；同一秒內第二批往後加 1 秒，才不會撞號 */
   const nextBatchId = () => {
@@ -223,6 +237,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
         failedRows: after.counts.failedRows,
         legacyRows: current.mode === "staging" ? after.counts.legacyRows : 0,
         noNameRows: total.noNameRows,
+        droppedRows: total.droppedRows,
         exactDuplicates: current.exactDuplicates,
       };
       setView({ kind: "result", numbers, label: current.mode === "upload" ? "舊資料" : "封存區待處理資料" });
@@ -250,7 +265,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
 
   async function submitDuplicates(groups: PendingGroup[], decisions: Record<string, GroupDecision>) {
     const current = flow.current!;
-    setView({ kind: "writing" });
+    setView({ kind: "writing", step: 3 });
     try {
       const result = await commitStaging({
         batchId: nextBatchId(),
@@ -263,8 +278,16 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
         return;
       }
       current.summaries.push(result.summary);
+      // 寫入成功的組不會再出現，決定可以清掉
+      setDupDecisions((all) => Object.fromEntries(Object.entries(all).filter(([signature]) => !(signature in decisions))));
       await finish();
     } catch (error) {
+      // 伺服器保證還沒寫入（例如格式不對）：留在疑似重複頁、決定都還在，改了可以直接再送
+      const problem = error instanceof ApiError ? error.problem : null;
+      if (problem?.kind === "error") {
+        setView({ kind: "dup", groups, blockers: [], error: problem.message });
+        return;
+      }
       fail(error);
     }
   }
@@ -367,7 +390,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
 
   // ---------- 補寫舊資料封存區：重新整理失敗的列、重新分類舊版匯入的列 → 疑似重複 ----------
   async function runArchive() {
-    setView({ kind: "writing" });
+    setView({ kind: "writing", step: 2 });
     try {
       const state = await fetchPending();
       const total = pendingTotal(state.counts);
@@ -485,7 +508,7 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
 
   return (
     <div>
-      <Stepper steps={stepsFor(withDuplicates)} current={stepOf(view, withDuplicates)} onSelect={{ canSelect: canGoBack, select: goBack }} />
+      <Stepper steps={stepsFor(withDuplicates)} current={currentStep} onSelect={{ canSelect: canGoBack, select: goBack }} />
       {view.kind === "pick" && (
         <>
           {pending && !view.busy && !blocked && <PendingBanner pending={pending} onHandle={() => void runArchive()} />}
@@ -554,6 +577,9 @@ export default function ImportWorkspace({ blocked = false }: { blocked?: boolean
         <DuplicateStep
           groups={view.groups}
           blockers={view.blockers}
+          error={view.error}
+          decisions={dupDecisions}
+          onDecisionsChange={setDupDecisions}
           onSubmit={(decisions) => void submitDuplicates(view.groups, decisions)}
           onSkip={() => void finish()}
           onBack={() => setView({ kind: "dupIntro", groups: view.groups, written: flow.current?.mode === "upload" ? (() => { const w = sum(flow.current!.summaries); return w.vendorsCreated + w.vendorsUpdated; })() : null })}

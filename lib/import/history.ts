@@ -26,7 +26,7 @@ export interface ImportResultCounts {
   totalRows: number;
   vendorsCreated: number;
   vendorsUpdated: number;
-  /** 留在舊資料封存區待處理的列：疑似重複＋整理失敗＋缺廠商名稱 */
+  /** 留在舊資料封存區的列：疑似重複＋整理失敗＋缺廠商名稱＋選擇不匯入 */
   archivedRows: number;
 }
 
@@ -35,7 +35,7 @@ export function resultCountsOf(summary: ImportSummary): ImportResultCounts {
     totalRows: summary.totalRows,
     vendorsCreated: summary.vendorsCreated,
     vendorsUpdated: summary.vendorsUpdated,
-    archivedRows: summary.duplicateRows + summary.failedRows + summary.noNameRows,
+    archivedRows: summary.duplicateRows + summary.failedRows + summary.noNameRows + summary.droppedRows,
   };
 }
 

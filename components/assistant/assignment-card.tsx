@@ -10,13 +10,17 @@ import { useAssign } from "./use-assign";
 // 分配確認卡（M7）：Agent 的 propose_assignment／suggest_assignment 產生，按「確認分配」／「全部確認」才寫入。
 // 平均分配方案可以在卡片上逐家調整負責人；伺服器寫入前會用最新資料再檢查一次。
 
-export default function AssignmentCard({ card }: { card: CardData }) {
+export default function AssignmentCard({ card, onDone }: {
+  card: CardData;
+  /** 分配寫入（或復原）後通知外層重新讀待辦，側邊欄徽章才會跟著變（12/16 G3） */
+  onDone?: () => void;
+}) {
   const nameOf = (email: string) => card.members.find((m) => m.email === email)?.name ?? email;
   const [plan, setPlan] = useState(() => card.groups.flatMap((g) => g.vendors.map((v) => ({ ...v, assigneeEmail: g.assigneeEmail }))));
   const [state, setState] = useState<"open" | "done" | "cancelled">("open");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const assign = useAssign(() => setState("done"));
+  const assign = useAssign(() => { setState("done"); onDone?.(); });
 
   async function confirm() {
     setBusy(true);
